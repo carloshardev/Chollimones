@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getAllDedupIds,
   pruneDealsCache,
+  shouldSendDealWithAllKeys,
   shouldSendFromCache,
   toDealCacheKey,
   type DealCacheMap,
@@ -58,6 +60,37 @@ describe('single-doc deals cache', () => {
     const { pruned, removedCount } = pruneDealsCache(cache, 7, now, 2);
     expect(removedCount).toBe(2); // old_1 (expired) + fresh_1 (oldest over cap)
     expect(Object.keys(pruned).sort()).toEqual(['fresh_2', 'fresh_3']);
+  });
+
+  it('bloquea repeticiones en barridos posteriores por ID, título o URL RSS aunque cambie el enlace o precio', () => {
+    const now = 1_700_000_000_000;
+    const cache: DealCacheMap = {};
+    const firstDeal = {
+      id: 'rss:11111111111111',
+      title: 'Portátil HP 16GB RAM por 449 euros',
+      currentPrice: 449,
+      sourceItemUrl: 'https://www.compradiccion.com/ofertas/portatil-hp?utm_source=rss',
+    };
+
+    expect(shouldSendDealWithAllKeys(cache, firstDeal, 7, now)).toBe(true);
+    for (const id of getAllDedupIds(firstDeal)) {
+      cache[toDealCacheKey(id)] = { p: firstDeal.currentPrice, t: now };
+    }
+
+    // Mismo chollo en el siguiente barrido (incluso si cambia la URL de tienda o el precio parseado)
+    expect(
+      shouldSendDealWithAllKeys(
+        cache,
+        {
+          id: 'rss:22222222222222',
+          title: 'Portátil HP 16GB RAM por 449 euros',
+          currentPrice: 399,
+          sourceItemUrl: 'https://www.compradiccion.com/ofertas/portatil-hp?utm_source=other',
+        },
+        7,
+        now + 60_000
+      )
+    ).toBe(false);
   });
 });
 

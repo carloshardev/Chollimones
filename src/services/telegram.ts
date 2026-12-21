@@ -21,6 +21,7 @@ export interface DealMessageData {
   oldPrice: number | null;
   discountPercent: number | null;
   sourceName: string;
+  sourceItemUrl?: string;
   isPriceDropSource?: boolean;
   isAffiliate?: boolean;
 }

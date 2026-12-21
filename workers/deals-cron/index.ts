@@ -1,7 +1,11 @@
 import { FEED_SOURCES } from '../../src/config/categories.js';
 import type { KeywordAlert, UserDoc } from '../../src/config/userTypes.js';
 import { findMatchingAlert, matchesUserFilters } from '../../src/services/dealFilter.js';
-import { shouldSendFromCache, toDealCacheKey } from '../../src/services/dealsCache.js';
+import {
+  getAllDedupIds,
+  shouldSendDealWithAllKeys,
+  toDealCacheKey,
+} from '../../src/services/dealsCache.js';
 import { fetchDealsFromSource } from '../../src/services/rssFetcher.js';
 import { formatDealMessage, sendMessage } from '../../src/services/telegram.js';
 import { FirestoreRestClient } from './firestoreRest.js';
@@ -17,6 +21,7 @@ export interface WorkerEnv {
 }
 
 const FAST_SOURCES = FEED_SOURCES.filter((s) => s.type !== 'amazon_rss');
+const MAX_DEALS_PER_RUN = 5;
 
 async function runFastDealsCheck(env: WorkerEnv): Promise<{
   checkedSources: number;
@@ -40,116 +45,125 @@ async function runFastDealsCheck(env: WorkerEnv): Promise<{
     return { checkedSources: 0, sentDeals: 0 };
   }
 
-  // Consultamos todas las fuentes rápidas en paralelo con ETag / If-Modified-Since
+  // Consultamos todas las fuentes rápidas en paralelo saltando artículos ya vistos antes de resolver redirecciones
   const results = await Promise.allSettled(
     FAST_SOURCES.map(async (source) => ({
       source,
       deals: await fetchDealsFromSource(source, affiliateTag, 20, {
         bypassMemoryCache: true,
         useConditionalHttp: true,
+        knownCache: dealsCache,
+        dedupDays,
+        maxItems: 8,
+        maxRedirectResolves: 2,
       }),
     }))
   );
 
-  const sentBatch: Array<{ id: string; price: number | null }> = [];
+  const sentCacheEntries: Array<{ id: string; price: number | null }> = [];
+  let sentDealsCount = 0;
   const nowMs = Date.now();
 
-  for (const result of results) {
-    if (result.status !== 'fulfilled') continue;
-    const { deals } = result.value;
-    let sentForSource = 0;
+  try {
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      if (sentDealsCount >= MAX_DEALS_PER_RUN) break;
 
-    for (const deal of deals) {
-      if (sentForSource >= maxPerSourcePerRun) break;
+      const { deals } = result.value;
+      let sentForSource = 0;
 
-      if (
-        !shouldSendFromCache(
-          dealsCache,
-          deal.id,
-          deal.currentPrice,
-          dedupDays,
-          nowMs
-        )
-      ) {
-        continue;
-      }
+      for (const deal of deals) {
+        if (sentForSource >= maxPerSourcePerRun) break;
+        if (sentDealsCount >= MAX_DEALS_PER_RUN) break;
 
-      const recipients: Array<{
-        user: UserDoc;
-        matchedAlert: KeywordAlert | null;
-      }> = [];
-
-      for (const user of activeUsers) {
-        const matchedAlert = findMatchingAlert(deal, user.alerts);
-        const matchesCat =
-          user.categories.includes(deal.category) &&
-          matchesUserFilters(deal, user);
-
-        if (matchedAlert || matchesCat) {
-          recipients.push({ user, matchedAlert });
+        if (!shouldSendDealWithAllKeys(dealsCache, deal, dedupDays, nowMs)) {
+          continue;
         }
-      }
 
-      const sendToChannel =
-        Boolean(publicChannelId) &&
-        deal.discountPercent !== null &&
-        deal.discountPercent >= channelMinDiscount;
+        const recipients: Array<{
+          user: UserDoc;
+          matchedAlert: KeywordAlert | null;
+        }> = [];
 
-      if (recipients.length === 0 && !sendToChannel) {
-        continue;
-      }
+        for (const user of activeUsers) {
+          const matchedAlert = findMatchingAlert(deal, user.alerts);
+          const matchesCat =
+            user.categories.includes(deal.category) &&
+            matchesUserFilters(deal, user);
 
-      if (sendToChannel && publicChannelId) {
-        const payload = formatDealMessage(deal);
-        try {
-          await sendMessage(
-            publicChannelId,
-            payload.text,
-            payload.reply_markup,
-            env.TELEGRAM_BOT_TOKEN
-          );
-        } catch (error) {
-          console.error(
-            `[CF Worker] Error enviando al canal ${publicChannelId}:`,
-            (error as Error).message
-          );
+          if (matchedAlert || matchesCat) {
+            recipients.push({ user, matchedAlert });
+          }
         }
-      }
 
-      for (const { user, matchedAlert } of recipients) {
-        const payload = formatDealMessage(deal, matchedAlert);
-        try {
-          await sendMessage(
-            user.chatId,
-            payload.text,
-            payload.reply_markup,
-            env.TELEGRAM_BOT_TOKEN
-          );
-        } catch (error) {
-          console.warn(
-            `[CF Worker] Error enviando a chat ${user.chatId}:`,
-            (error as Error).message
-          );
+        const sendToChannel =
+          Boolean(publicChannelId) &&
+          deal.discountPercent !== null &&
+          deal.discountPercent >= channelMinDiscount;
+
+        if (recipients.length === 0 && !sendToChannel) {
+          continue;
         }
-      }
 
-      dealsCache[toDealCacheKey(deal.id)] = {
-        p: deal.currentPrice,
-        t: nowMs,
-      };
-      sentBatch.push({ id: deal.id, price: deal.currentPrice });
-      sentForSource++;
+        if (sendToChannel && publicChannelId) {
+          const payload = formatDealMessage(deal);
+          try {
+            await sendMessage(
+              publicChannelId,
+              payload.text,
+              payload.reply_markup,
+              env.TELEGRAM_BOT_TOKEN
+            );
+          } catch (error) {
+            console.error(
+              `[CF Worker] Error enviando al canal ${publicChannelId}:`,
+              (error as Error).message
+            );
+          }
+        }
+
+        for (const { user, matchedAlert } of recipients) {
+          const payload = formatDealMessage(deal, matchedAlert);
+          try {
+            await sendMessage(
+              user.chatId,
+              payload.text,
+              payload.reply_markup,
+              env.TELEGRAM_BOT_TOKEN
+            );
+          } catch (error) {
+            console.warn(
+              `[CF Worker] Error enviando a chat ${user.chatId}:`,
+              (error as Error).message
+            );
+          }
+        }
+
+        // Guardamos TODAS las claves del chollo (ID + título + URL RSS) para que nunca se repita
+        for (const dedupId of getAllDedupIds(deal)) {
+          dealsCache[toDealCacheKey(dedupId)] = {
+            p: deal.currentPrice,
+            t: nowMs,
+          };
+          sentCacheEntries.push({ id: dedupId, price: deal.currentPrice });
+        }
+
+        sentForSource++;
+        sentDealsCount++;
+      }
+    }
+  } finally {
+    // Siempre persistimos los chollos ya enviados aunque haya algún error a mitad de ejecución
+    if (sentCacheEntries.length > 0) {
+      await firestore.saveDealsBatch(sentCacheEntries, dealsCache, dedupDays);
     }
   }
 
-  // 0 escrituras si no hubo chollos nuevos; 1 escritura batch si hubo
-  await firestore.saveDealsBatch(sentBatch, dealsCache, dedupDays);
-
   console.log(
-    `[CF Worker] Revisadas ${FAST_SOURCES.length} fuentes rápidas. Chollos enviados: ${sentBatch.length}`
+    `[CF Worker] Revisadas ${FAST_SOURCES.length} fuentes rápidas. Chollos enviados: ${sentDealsCount}`
   );
 
-  return { checkedSources: FAST_SOURCES.length, sentDeals: sentBatch.length };
+  return { checkedSources: FAST_SOURCES.length, sentDeals: sentDealsCount };
 }
 
 export default {
@@ -158,7 +172,11 @@ export default {
     env: WorkerEnv,
     ctx: { waitUntil(promise: Promise<unknown>): void }
   ): Promise<void> {
-    ctx.waitUntil(runFastDealsCheck(env));
+    ctx.waitUntil(
+      runFastDealsCheck(env).catch((error) => {
+        console.error('[CF Worker] Error fatal en cron:', error);
+      })
+    );
   },
 
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {

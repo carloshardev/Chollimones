@@ -11,6 +11,14 @@ import {
 } from './amazon.js';
 import { classifySpanishDealCategory } from './categoryClassifier.js';
 import {
+  canonicalizeUrlForId,
+  makeLinkDedupId,
+  makeTitleDedupId,
+  shouldSendFromCache,
+  stableShortHash,
+  type DealCacheMap,
+} from './dealsCache.js';
+import {
   extractDirectStoreUrl,
   isEditorialOrNewsTitle,
 } from './storeLinks.js';
@@ -80,6 +88,14 @@ export interface FetchSourceOptions {
   bypassMemoryCache?: boolean;
   /** Si es true, envía If-None-Match / If-Modified-Since y devuelve [] ante HTTP 304. */
   useConditionalHttp?: boolean;
+  /** Caché de chollos ya enviados para saltar redirecciones HTTP en artículos ya vistos. */
+  knownCache?: DealCacheMap;
+  /** Ventana de deduplicación en días (por defecto 7). */
+  dedupDays?: number;
+  /** Límite máximo de items a inspeccionar por feed RSS (por defecto 15). */
+  maxItems?: number;
+  /** Límite máximo de llamadas resolveFinalUrl() por feed para proteger cuota de subrequests. */
+  maxRedirectResolves?: number;
 }
 
 function toArray<T>(value: T | T[] | undefined): T[] {
@@ -99,33 +115,8 @@ function getItemLink(item: RawRssItem): string {
   return '';
 }
 
-/**
- * Hash determinista puro en JS (FNV-1a 64-bit, sin dependencia de node:crypto)
- * para compatibilidad con Node.js y Cloudflare Workers.
- */
 function shortHash(value: string): string {
-  let hash = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
-  const mask = 0xffffffffffffffffn;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= BigInt(value.charCodeAt(i));
-    hash = (hash * prime) & mask;
-  }
-  return hash.toString(16).padStart(16, '0').slice(0, 14);
-}
-
-/**
- * Normaliza una URL de tienda eliminando parámetros de tracking/afiliado (utm_*, awc, ref...)
- * para que el dealId sea estable entre ejecuciones y nunca duplique el mismo chollo.
- */
-function canonicalizeUrlForId(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    const pathname = parsed.pathname.replace(/\/+$/, '').toLowerCase();
-    return `${parsed.origin.toLowerCase()}${pathname}`;
-  } catch {
-    return rawUrl.split(/[?#]/)[0].trim().toLowerCase();
-  }
+  return stableShortHash(value);
 }
 
 async function fetchTextWithTimeout(
@@ -269,8 +260,16 @@ async function fetchRss(
   source: FeedSource,
   affiliateTag: string | undefined,
   minDiscountPercent: number,
-  useConditionalHttp = false
+  options: FetchSourceOptions = {}
 ): Promise<DealMessageData[]> {
+  const {
+    useConditionalHttp = false,
+    knownCache,
+    dedupDays = 7,
+    maxItems = 15,
+    maxRedirectResolves = 6,
+  } = options;
+
   const xml = await fetchTextWithTimeout(source.url, 10000, useConditionalHttp);
   if (!xml) return [];
 
@@ -282,21 +281,49 @@ async function fetchRss(
   const items = [
     ...toArray(parsed.rss?.channel?.item),
     ...toArray(parsed.feed?.entry),
-  ].slice(0, 15);
+  ].slice(0, maxItems);
 
   const deals: DealMessageData[] = [];
   const seenInBatch = new Set<string>();
+  let redirectResolvesUsed = 0;
 
   for (const item of items) {
     const rawTitle = stripHtml(String(item.title ?? '')).slice(0, 180);
     if (!rawTitle) continue;
+
+    const itemLink = getItemLink(item);
+    const cleanTitleCandidate = cleanDealTitle(rawTitle) || rawTitle;
+
+    // Si el artículo RSS ya está en caché (por título o por URL del post), lo saltamos ANTES de hacer resolveFinalUrl()
+    if (knownCache && source.type !== 'amazon_rss') {
+      if (
+        !shouldSendFromCache(
+          knownCache,
+          makeTitleDedupId(cleanTitleCandidate),
+          null,
+          dedupDays
+        )
+      ) {
+        continue;
+      }
+      if (
+        itemLink &&
+        !shouldSendFromCache(
+          knownCache,
+          makeLinkDedupId(itemLink),
+          null,
+          dedupDays
+        )
+      ) {
+        continue;
+      }
+    }
 
     const rawBody = [
       item.description ?? '',
       item.summary ?? '',
       item['content:encoded'] ?? '',
     ].join(' ');
-    const itemLink = getItemLink(item);
     const plainBody = stripHtml(rawBody);
     const priceInfo = parsePriceInfo(rawTitle, plainBody);
 
@@ -313,7 +340,8 @@ async function fetchRss(
         asin = direct;
         break;
       }
-      if (source.type === 'amazon_rss') {
+      if (source.type === 'amazon_rss' && redirectResolvesUsed < maxRedirectResolves) {
+        redirectResolvesUsed++;
         const resolved = await resolveFinalUrl(candidate);
         const fromResolved = extractAsin(resolved);
         if (fromResolved) {
@@ -336,11 +364,10 @@ async function fetchRss(
       if (seenInBatch.has(dealId)) continue;
       seenInBatch.add(dealId);
 
-      const cleanTitle = cleanDealTitle(rawTitle) || rawTitle;
       // Si viene de Electrónica/Ropa pero es claramente un reloj o móvil/audio, lo clasificamos fino
       let finalCategory: CategoryId = source.category;
       if (source.category === 'tech' || source.category === 'ropa') {
-        const refined = classifySpanishDealCategory(cleanTitle);
+        const refined = classifySpanishDealCategory(cleanTitleCandidate);
         if (refined === 'relojes' || refined === 'moviles') {
           finalCategory = refined;
         }
@@ -349,7 +376,7 @@ async function fetchRss(
       deals.push({
         id: dealId,
         asin,
-        title: cleanTitle,
+        title: cleanTitleCandidate,
         category: finalCategory,
         storeName: 'Amazon.es',
         url: buildAffiliateUrl(asin, affiliateTag),
@@ -357,6 +384,7 @@ async function fetchRss(
         oldPrice: priceInfo.oldPrice,
         discountPercent: priceInfo.discountPercent,
         sourceName: source.name,
+        ...(itemLink ? { sourceItemUrl: itemLink } : {}),
         isPriceDropSource: true,
         isAffiliate: true,
       });
@@ -367,9 +395,11 @@ async function fetchRss(
     // Exigimos enlace directo a tienda final (Amazon o tienda conocida) y descartamos noticias/blogs.
     if (isEditorialOrNewsTitle(rawTitle)) continue;
 
-    // Si hay enlaces acortados de Amazon en multitienda, los resolvemos para sacar el ASIN
-    if (!asin && amazonCandidates.length > 0) {
+    // Si hay enlaces acortados de Amazon en multitienda, los resolvemos (con límite) para sacar el ASIN
+    if (!asin && amazonCandidates.length > 0 && redirectResolvesUsed < maxRedirectResolves) {
       for (const candidate of amazonCandidates.slice(0, 2)) {
+        if (redirectResolvesUsed >= maxRedirectResolves) break;
+        redirectResolvesUsed++;
         const resolved = await resolveFinalUrl(candidate);
         const fromResolved = extractAsin(resolved);
         if (fromResolved) {
@@ -418,7 +448,7 @@ async function fetchRss(
     deals.push({
       id: dealId,
       ...(asin ? { asin } : {}),
-      title: cleanDealTitle(rawTitle) || rawTitle,
+      title: cleanTitleCandidate,
       category: detectedCategory,
       storeName,
       url: finalUrl,
@@ -426,6 +456,7 @@ async function fetchRss(
       oldPrice: priceInfo.oldPrice,
       discountPercent: priceInfo.discountPercent,
       sourceName: source.name,
+      ...(itemLink ? { sourceItemUrl: itemLink } : {}),
       isPriceDropSource: false,
       isAffiliate: Boolean(asin),
     });
@@ -460,7 +491,7 @@ export async function fetchDealsFromSource(
       source,
       affiliateTag,
       minDiscountPercent,
-      useConditionalHttp
+      options
     );
   }
 

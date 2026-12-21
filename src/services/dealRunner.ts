@@ -1,7 +1,11 @@
 import { FEED_SOURCES, type FeedSource } from '../config/categories.js';
 import type { KeywordAlert, UserDoc } from '../config/userTypes.js';
 import { findMatchingAlert, matchesUserFilters } from './dealFilter.js';
-import { shouldSendFromCache, toDealCacheKey } from './dealsCache.js';
+import {
+  getAllDedupIds,
+  shouldSendDealWithAllKeys,
+  toDealCacheKey,
+} from './dealsCache.js';
 import {
   loadDealsCache,
   saveDealsBatch,
@@ -97,6 +101,8 @@ export async function runDealsCheck(
         deals: await fetchDealsFromSource(source, affiliateTag, 20, {
           bypassMemoryCache: true,
           useConditionalHttp: true,
+          knownCache: dealsCache,
+          dedupDays,
         }),
       }))
     );
@@ -114,6 +120,8 @@ export async function runDealsCheck(
     const deals = await fetchDealsFromSource(source, affiliateTag, 20, {
       bypassMemoryCache: true,
       useConditionalHttp: true,
+      knownCache: dealsCache,
+      dedupDays,
     });
     fetchedBySource.push({ source, deals });
     if (i < amazonSources.length - 1) {
@@ -122,104 +130,104 @@ export async function runDealsCheck(
   }
 
   const sentBatch: DealSentInput[] = [];
+  let sentDealsCount = 0;
   const nowMs = Date.now();
 
-  for (const { deals } of fetchedBySource) {
-    let sentForSource = 0;
+  try {
+    for (const { deals } of fetchedBySource) {
+      let sentForSource = 0;
 
-    for (const deal of deals) {
-      if (sentForSource >= maxPerCategoryPerRun) break;
+      for (const deal of deals) {
+        if (sentForSource >= maxPerCategoryPerRun) break;
 
-      if (
-        !shouldSendFromCache(
-          dealsCache,
-          deal.id,
-          deal.currentPrice,
-          dedupDays,
-          nowMs
-        )
-      ) {
-        continue;
-      }
-
-      const recipients: Array<{
-        user: UserDoc;
-        matchedAlert: KeywordAlert | null;
-      }> = [];
-      for (const user of activeUsers) {
-        const matchedAlert = findMatchingAlert(deal, user.alerts);
-        const matchesCat =
-          user.categories.includes(deal.category) &&
-          matchesUserFilters(deal, user);
-
-        if (matchedAlert || matchesCat) {
-          recipients.push({ user, matchedAlert });
+        if (!shouldSendDealWithAllKeys(dealsCache, deal, dedupDays, nowMs)) {
+          continue;
         }
-      }
 
-      const sendToChannel =
-        Boolean(publicChannelId) &&
-        deal.discountPercent !== null &&
-        deal.discountPercent >= channelMinDiscount;
+        const recipients: Array<{
+          user: UserDoc;
+          matchedAlert: KeywordAlert | null;
+        }> = [];
+        for (const user of activeUsers) {
+          const matchedAlert = findMatchingAlert(deal, user.alerts);
+          const matchesCat =
+            user.categories.includes(deal.category) &&
+            matchesUserFilters(deal, user);
 
-      if (recipients.length === 0 && !sendToChannel) {
-        continue;
-      }
-
-      if (sendToChannel && publicChannelId) {
-        const channelPayload = formatDealMessage(deal);
-        try {
-          await sendMessage(
-            publicChannelId,
-            channelPayload.text,
-            channelPayload.reply_markup
-          );
-          await sleep(100);
-        } catch (error) {
-          console.error(
-            `[Worker] Error enviando al canal ${publicChannelId}:`,
-            (error as Error).message
-          );
+          if (matchedAlert || matchesCat) {
+            recipients.push({ user, matchedAlert });
+          }
         }
-      }
 
-      for (const { user, matchedAlert } of recipients) {
-        const payload = formatDealMessage(deal, matchedAlert);
-        try {
-          await sendMessage(user.chatId, payload.text, payload.reply_markup);
-          await sleep(60);
-        } catch (error) {
-          console.warn(
-            `[Worker] Error enviando a chat ${user.chatId}:`,
-            (error as Error).message
-          );
+        const sendToChannel =
+          Boolean(publicChannelId) &&
+          deal.discountPercent !== null &&
+          deal.discountPercent >= channelMinDiscount;
+
+        if (recipients.length === 0 && !sendToChannel) {
+          continue;
         }
+
+        if (sendToChannel && publicChannelId) {
+          const channelPayload = formatDealMessage(deal);
+          try {
+            await sendMessage(
+              publicChannelId,
+              channelPayload.text,
+              channelPayload.reply_markup
+            );
+            await sleep(100);
+          } catch (error) {
+            console.error(
+              `[Worker] Error enviando al canal ${publicChannelId}:`,
+              (error as Error).message
+            );
+          }
+        }
+
+        for (const { user, matchedAlert } of recipients) {
+          const payload = formatDealMessage(deal, matchedAlert);
+          try {
+            await sendMessage(user.chatId, payload.text, payload.reply_markup);
+            await sleep(60);
+          } catch (error) {
+            console.warn(
+              `[Worker] Error enviando a chat ${user.chatId}:`,
+              (error as Error).message
+            );
+          }
+        }
+
+        // Guardamos TODAS las claves (ID + título + URL RSS) para que no se vuelva a mandar en futuros barridos
+        for (const dedupId of getAllDedupIds(deal)) {
+          dealsCache[toDealCacheKey(dedupId)] = {
+            p: deal.currentPrice,
+            t: nowMs,
+          };
+          sentBatch.push({
+            id: dedupId,
+            category: deal.category,
+            title: deal.title,
+            price: deal.currentPrice,
+          });
+        }
+
+        sentForSource++;
+        sentDealsCount++;
+        console.log(
+          `[Worker] Enviado ${deal.id} (${deal.storeName}, -${deal.discountPercent ?? '?'}%, ${deal.category}) a ${recipients.length} usuarios`
+        );
       }
-
-      // Actualizamos caché en memoria inmediatamente para evitar duplicados dentro de la misma pasada
-      dealsCache[toDealCacheKey(deal.id)] = {
-        p: deal.currentPrice,
-        t: nowMs,
-      };
-      sentBatch.push({
-        id: deal.id,
-        category: deal.category,
-        title: deal.title,
-        price: deal.currentPrice,
-      });
-
-      sentForSource++;
-      console.log(
-        `[Worker] Enviado ${deal.id} (${deal.storeName}, -${deal.discountPercent ?? '?'}%, ${deal.category}) a ${recipients.length} usuarios`
-      );
+    }
+  } finally {
+    // 1 sola escritura en Firestore al final (0 escrituras si no hubo chollos nuevos)
+    if (sentBatch.length > 0) {
+      await saveDealsBatch(sentBatch, dealsCache, dedupDays);
     }
   }
 
-  // 1 sola escritura en Firestore al final (0 escrituras si no hubo chollos nuevos)
-  await saveDealsBatch(sentBatch, dealsCache, dedupDays);
-
   console.log(
-    `[Worker] Revisión completada. Chollos nuevos enviados: ${sentBatch.length}`
+    `[Worker] Revisión completada. Chollos nuevos enviados: ${sentDealsCount}`
   );
-  return sentBatch.length;
+  return sentDealsCount;
 }
