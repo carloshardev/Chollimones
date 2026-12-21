@@ -8,7 +8,7 @@ import {
   ALLOWED_MAX_PRICES,
   type KeywordAlert,
   type UserDoc,
-} from './users.js';
+} from '../config/userTypes.js';
 
 export interface DealMessageData {
   id: string;
@@ -35,8 +35,10 @@ export interface InlineKeyboardMarkup {
   inline_keyboard: InlineKeyboardButton[][];
 }
 
-function getBotToken(): string {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
+function getBotToken(explicitToken?: string): string {
+  const token =
+    explicitToken ??
+    (typeof process !== 'undefined' ? process.env.TELEGRAM_BOT_TOKEN : undefined);
   if (!token) {
     throw new Error('Falta TELEGRAM_BOT_TOKEN en las variables de entorno.');
   }
@@ -45,9 +47,10 @@ function getBotToken(): string {
 
 async function telegramRequest<T = unknown>(
   method: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  botToken?: string
 ): Promise<T> {
-  const url = `https://api.telegram.org/bot${getBotToken()}/${method}`;
+  const url = `https://api.telegram.org/bot${getBotToken(botToken)}/${method}`;
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -330,15 +333,20 @@ export function formatDealMessage(
 export async function sendMessage(
   chatId: number | string,
   text: string,
-  replyMarkup?: InlineKeyboardMarkup
+  replyMarkup?: InlineKeyboardMarkup,
+  botToken?: string
 ): Promise<void> {
-  await telegramRequest('sendMessage', {
-    chat_id: chatId,
-    text,
-    parse_mode: 'HTML',
-    disable_web_page_preview: false,
-    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-  });
+  await telegramRequest(
+    'sendMessage',
+    {
+      chat_id: chatId,
+      text,
+      parse_mode: 'HTML',
+      disable_web_page_preview: false,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    },
+    botToken
+  );
 }
 
 export async function editMessageReplyMarkup(

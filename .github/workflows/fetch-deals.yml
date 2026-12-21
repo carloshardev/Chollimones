@@ -30,4 +30,5 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           MIN_DISCOUNT_PERCENT: '40'
           DEDUP_DAYS: '7'
+          SOURCE_GROUP: ${{ vars.SOURCE_GROUP || 'all' }}
         run: npm run fetch-deals

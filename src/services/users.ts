@@ -4,41 +4,35 @@ import {
   isValidCategory,
   type CategoryId,
 } from '../config/categories.js';
+import {
+  ALLOWED_DISCOUNTS,
+  ALLOWED_MAX_PRICES,
+  DEFAULT_MAX_PRICE,
+  DEFAULT_MIN_DISCOUNT,
+  DEFAULT_ONLY_HISTORIC,
+  MAX_ALERTS_PER_USER,
+  type KeywordAlert,
+  type UserDoc,
+  type UserSettingsPatch,
+} from '../config/userTypes.js';
 import { getDb } from './firebase.js';
 import {
   isLocalStorageMode,
   readLocalDb,
   writeLocalDb,
-  type KeywordAlert,
 } from './localDb.js';
 
-export type { KeywordAlert };
-
-export const ALLOWED_DISCOUNTS = [20, 30, 40, 50, 60] as const;
-export const ALLOWED_MAX_PRICES = [null, 30, 100, 300] as const;
-export const MAX_ALERTS_PER_USER = 10;
-
-export const DEFAULT_MIN_DISCOUNT = 40;
-export const DEFAULT_ONLY_HISTORIC = false;
-export const DEFAULT_MAX_PRICE: number | null = null;
-
-export interface UserDoc {
-  chatId: number;
-  username?: string;
-  categories: CategoryId[];
-  paused: boolean;
-  minDiscount: number;
-  onlyHistoric: boolean;
-  maxPrice: number | null;
-  alerts: KeywordAlert[];
-  awaitingAlert: boolean;
-}
-
-export interface UserSettingsPatch {
-  minDiscount?: number;
-  onlyHistoric?: boolean;
-  maxPrice?: number | null;
-}
+export {
+  ALLOWED_DISCOUNTS,
+  ALLOWED_MAX_PRICES,
+  DEFAULT_MAX_PRICE,
+  DEFAULT_MIN_DISCOUNT,
+  DEFAULT_ONLY_HISTORIC,
+  MAX_ALERTS_PER_USER,
+  type KeywordAlert,
+  type UserDoc,
+  type UserSettingsPatch,
+};
 
 const USERS_COLLECTION = 'users';
 

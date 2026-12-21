@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { XMLParser } from 'fast-xml-parser';
 import type { CategoryId, FeedSource } from '../config/categories.js';
 import {
@@ -63,23 +62,6 @@ const CHEAPSHARK_STORES: Record<string, string> = {
   '30': 'IndieGala',
 };
 
-const KNOWN_SPANISH_STORES: Array<[RegExp, string]> = [
-  [/pccomponentes/i, 'PcComponentes'],
-  [/mediamarkt/i, 'MediaMarkt'],
-  [/el\s*corte\s*ingl[eé]s/i, 'El Corte Inglés'],
-  [/miravia/i, 'Miravia'],
-  [/aliexpress/i, 'AliExpress'],
-  [/decathlon/i, 'Decathlon'],
-  [/carrefour/i, 'Carrefour'],
-  [/nike/i, 'Nike'],
-  [/adidas/i, 'Adidas'],
-  [/zalando/i, 'Zalando'],
-  [/fnac/i, 'Fnac'],
-  [/leroy\s*merlin/i, 'Leroy Merlin'],
-  [/ikea/i, 'IKEA'],
-  [/amazon/i, 'Amazon.es'],
-];
-
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
@@ -88,6 +70,17 @@ const parser = new XMLParser({
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const feedCache = new Map<string, { fetchedAt: number; deals: DealMessageData[] }>();
+const conditionalHttpCache = new Map<
+  string,
+  { etag?: string; lastModified?: string }
+>();
+
+export interface FetchSourceOptions {
+  /** Si es true, omite la caché de 10 min en memoria y consulta el origen usando ETag/If-Modified-Since. */
+  bypassMemoryCache?: boolean;
+  /** Si es true, envía If-None-Match / If-Modified-Since y devuelve [] ante HTTP 304. */
+  useConditionalHttp?: boolean;
+}
 
 function toArray<T>(value: T | T[] | undefined): T[] {
   if (!value) return [];
@@ -106,33 +99,64 @@ function getItemLink(item: RawRssItem): string {
   return '';
 }
 
+/**
+ * Hash determinista puro en JS (FNV-1a 64-bit, sin dependencia de node:crypto)
+ * para compatibilidad con Node.js y Cloudflare Workers.
+ */
 function shortHash(value: string): string {
-  return createHash('sha1').update(value).digest('hex').slice(0, 14);
-}
-
-function detectStoreName(text: string, fallback: string): string {
-  for (const [pattern, name] of KNOWN_SPANISH_STORES) {
-    if (pattern.test(text)) return name;
+  let hash = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= BigInt(value.charCodeAt(i));
+    hash = (hash * prime) & mask;
   }
-  return fallback;
+  return hash.toString(16).padStart(16, '0').slice(0, 14);
 }
 
-async function fetchTextWithTimeout(url: string, timeoutMs = 10000): Promise<string | null> {
+async function fetchTextWithTimeout(
+  url: string,
+  timeoutMs = 10000,
+  useConditionalHttp = false
+): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const headers: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      Accept:
+        'application/json, application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+    };
+
+    if (useConditionalHttp) {
+      const prev = conditionalHttpCache.get(url);
+      if (prev?.etag) headers['If-None-Match'] = prev.etag;
+      if (prev?.lastModified) headers['If-Modified-Since'] = prev.lastModified;
+    }
+
     const response = await fetch(url, {
       signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        Accept: 'application/json, application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
-      },
+      headers,
     });
+
+    if (response.status === 304) {
+      return null;
+    }
+
     if (!response.ok) {
       console.warn(`[Fetcher] ${url} devolvió HTTP ${response.status}`);
       return null;
     }
+
+    if (useConditionalHttp) {
+      const etag = response.headers.get('etag') ?? undefined;
+      const lastModified = response.headers.get('last-modified') ?? undefined;
+      if (etag || lastModified) {
+        conditionalHttpCache.set(url, { etag, lastModified });
+      }
+    }
+
     return await response.text();
   } catch (error) {
     console.warn(`[Fetcher] Error leyendo ${url}:`, (error as Error).message);
@@ -144,9 +168,10 @@ async function fetchTextWithTimeout(url: string, timeoutMs = 10000): Promise<str
 
 async function fetchCheapShark(
   source: FeedSource,
-  minDiscountPercent: number
+  minDiscountPercent: number,
+  useConditionalHttp = false
 ): Promise<DealMessageData[]> {
-  const raw = await fetchTextWithTimeout(source.url);
+  const raw = await fetchTextWithTimeout(source.url, 10000, useConditionalHttp);
   if (!raw) return [];
 
   let items: CheapSharkDeal[];
@@ -188,8 +213,11 @@ async function fetchCheapShark(
   return deals;
 }
 
-async function fetchGamerPower(source: FeedSource): Promise<DealMessageData[]> {
-  const raw = await fetchTextWithTimeout(source.url);
+async function fetchGamerPower(
+  source: FeedSource,
+  useConditionalHttp = false
+): Promise<DealMessageData[]> {
+  const raw = await fetchTextWithTimeout(source.url, 10000, useConditionalHttp);
   if (!raw) return [];
 
   let items: GamerPowerGiveaway[];
@@ -226,9 +254,10 @@ async function fetchGamerPower(source: FeedSource): Promise<DealMessageData[]> {
 async function fetchRss(
   source: FeedSource,
   affiliateTag: string | undefined,
-  minDiscountPercent: number
+  minDiscountPercent: number,
+  useConditionalHttp = false
 ): Promise<DealMessageData[]> {
-  const xml = await fetchTextWithTimeout(source.url);
+  const xml = await fetchTextWithTimeout(source.url, 10000, useConditionalHttp);
   if (!xml) return [];
 
   const parsed = parser.parse(xml) as {
@@ -392,23 +421,35 @@ async function fetchRss(
 export async function fetchDealsFromSource(
   source: FeedSource,
   affiliateTag?: string,
-  minDiscountPercent = 20
+  minDiscountPercent = 20,
+  options: FetchSourceOptions = {}
 ): Promise<DealMessageData[]> {
+  const { bypassMemoryCache = false, useConditionalHttp = false } = options;
   const cacheKey = `${source.type}|${source.url}|${affiliateTag ?? ''}|${minDiscountPercent}`;
-  const cached = feedCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-    return cached.deals;
+
+  if (!bypassMemoryCache) {
+    const cached = feedCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+      return cached.deals;
+    }
   }
 
   let deals: DealMessageData[] = [];
   if (source.type === 'cheapshark') {
-    deals = await fetchCheapShark(source, minDiscountPercent);
+    deals = await fetchCheapShark(source, minDiscountPercent, useConditionalHttp);
   } else if (source.type === 'gamerpower') {
-    deals = await fetchGamerPower(source);
+    deals = await fetchGamerPower(source, useConditionalHttp);
   } else {
-    deals = await fetchRss(source, affiliateTag, minDiscountPercent);
+    deals = await fetchRss(
+      source,
+      affiliateTag,
+      minDiscountPercent,
+      useConditionalHttp
+    );
   }
 
-  feedCache.set(cacheKey, { fetchedAt: Date.now(), deals });
+  if (!bypassMemoryCache) {
+    feedCache.set(cacheKey, { fetchedAt: Date.now(), deals });
+  }
   return deals;
 }

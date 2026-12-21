@@ -40,7 +40,26 @@ En tu repositorio de GitHub → **Settings → Secrets and variables → Actions
 - `AMAZON_AFFILIATE_TAG`
 - `FIREBASE_SERVICE_ACCOUNT_JSON`
 
-El workflow `.github/workflows/fetch-deals.yml` correrá automáticamente cada 15 minutos (y puedes lanzarlo manualmente desde la pestaña **Actions**).
+El workflow `.github/workflows/fetch-deals.yml` correrá automáticamente cada 5 minutos (y puedes lanzarlo manualmente desde la pestaña **Actions**).
+
+### 6. *(Opcional, 0 €)* Alertas cada 1 minuto con Cloudflare Workers (sin gastar Vercel)
+Para recibir chollos de fuentes rápidas (**Blogdechollos, Ofertitas, Compradicción, CheapShark y GamerPower**) cada **1 minuto exacto** sin consumir cuota de Vercel ni saturar Firestore (usa 1 sola lectura de `bot_state/deals_cache` por pasada):
+
+1. Inicia sesión en Cloudflare y despliega el worker:
+```bash
+npx wrangler login
+npm run cf:deploy
+```
+2. Sube los mismos secretos que ya usas en GitHub/Vercel:
+```bash
+npx wrangler secret put TELEGRAM_BOT_TOKEN --config workers/deals-cron/wrangler.toml
+npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON --config workers/deals-cron/wrangler.toml
+npx wrangler secret put AMAZON_AFFILIATE_TAG --config workers/deals-cron/wrangler.toml
+# Opcionales:
+npx wrangler secret put TELEGRAM_PUBLIC_CHANNEL_ID --config workers/deals-cron/wrangler.toml
+npx wrangler secret put CRON_SECRET --config workers/deals-cron/wrangler.toml
+```
+3. *(Opcional)* En GitHub → **Settings → Secrets and variables → Actions → Variables**, puedes crear `SOURCE_GROUP` = `amazon` para que GitHub Actions solo revise CamelCamelCamel mientras Cloudflare revisa las fuentes rápidas cada minuto (aunque si no lo haces, ambos comparten `bot_state/deals_cache` y no habrá duplicados).
 
 ## Comandos locales
 ```bash

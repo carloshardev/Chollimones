@@ -1,64 +1,151 @@
-import { FEED_SOURCES } from '../config/categories.js';
+import { FEED_SOURCES, type FeedSource } from '../config/categories.js';
+import type { KeywordAlert, UserDoc } from '../config/userTypes.js';
 import { findMatchingAlert, matchesUserFilters } from './dealFilter.js';
-import { markDealSent, shouldSendDeal } from './dealsStore.js';
+import { shouldSendFromCache, toDealCacheKey } from './dealsCache.js';
+import {
+  loadDealsCache,
+  saveDealsBatch,
+  type DealSentInput,
+} from './dealsStore.js';
 import { fetchDealsFromSource } from './rssFetcher.js';
-import { formatDealMessage, sendMessage } from './telegram.js';
-import { getAllActiveUsers, type KeywordAlert, type UserDoc } from './users.js';
+import {
+  formatDealMessage,
+  sendMessage,
+  type DealMessageData,
+} from './telegram.js';
+import { getAllActiveUsers } from './users.js';
+
+export type SourceGroup = 'all' | 'fast' | 'amazon';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function runDealsCheck(): Promise<number> {
+export function selectSourcesByGroup(group: SourceGroup): FeedSource[] {
+  if (group === 'fast') {
+    return FEED_SOURCES.filter((s) => s.type !== 'amazon_rss');
+  }
+  if (group === 'amazon') {
+    return FEED_SOURCES.filter((s) => s.type === 'amazon_rss');
+  }
+  return FEED_SOURCES;
+}
+
+function hasInterestedUsersForSource(
+  source: FeedSource,
+  activeUsers: UserDoc[],
+  publicChannelId?: string
+): boolean {
+  if (publicChannelId) return true;
+  if (source.category === 'auto') return true;
+  const category = source.category;
+  return activeUsers.some(
+    (u) =>
+      (category === 'tech' &&
+        (u.categories.includes('tech') ||
+          u.categories.includes('moviles') ||
+          u.categories.includes('relojes'))) ||
+      u.categories.includes(category) ||
+      u.alerts.length > 0
+  );
+}
+
+export async function runDealsCheck(
+  explicitGroup?: SourceGroup
+): Promise<number> {
   const affiliateTag = process.env.AMAZON_AFFILIATE_TAG;
   const publicChannelId = process.env.TELEGRAM_PUBLIC_CHANNEL_ID;
   const channelMinDiscount = Number(process.env.MIN_DISCOUNT_PERCENT ?? 40);
   const dedupDays = Number(process.env.DEDUP_DAYS ?? 7);
   const maxPerCategoryPerRun = 3;
 
+  const envGroup = process.env.SOURCE_GROUP as SourceGroup | undefined;
+  const sourceGroup: SourceGroup =
+    explicitGroup ??
+    (envGroup === 'fast' || envGroup === 'amazon' ? envGroup : 'all');
+
   const activeUsers = await getAllActiveUsers();
   if (activeUsers.length === 0 && !publicChannelId) {
     return 0;
   }
 
-  console.log(
-    `[Worker] Buscando chollos en ${FEED_SOURCES.length} fuentes para ${activeUsers.length} usuarios activos...`
+  // 1 sola lectura de Firestore para todo el historial de chollos enviados
+  const dealsCache = await loadDealsCache();
+  const targetSources = selectSourcesByGroup(sourceGroup).filter((source) =>
+    hasInterestedUsersForSource(source, activeUsers, publicChannelId)
   );
 
-  let totalSentDeals = 0;
+  if (targetSources.length === 0) {
+    return 0;
+  }
 
-  for (const source of FEED_SOURCES) {
-    const hasInterestedUsers =
-      Boolean(publicChannelId) ||
-      source.category === 'auto' ||
-      activeUsers.some(
-        (u) =>
-          (source.category === 'tech' &&
-            (u.categories.includes('tech') ||
-              u.categories.includes('moviles') ||
-              u.categories.includes('relojes'))) ||
-          (source.category !== 'auto' && u.categories.includes(source.category)) ||
-          u.alerts.length > 0
-      );
+  console.log(
+    `[Worker] Buscando chollos (${sourceGroup}: ${targetSources.length} fuentes) para ${activeUsers.length} usuarios activos...`
+  );
 
-    if (!hasInterestedUsers) {
-      continue;
+  const fastSources = targetSources.filter((s) => s.type !== 'amazon_rss');
+  const amazonSources = targetSources.filter((s) => s.type === 'amazon_rss');
+
+  const fetchedBySource: Array<{ source: FeedSource; deals: DealMessageData[] }> =
+    [];
+
+  // Fuentes rápidas en paralelo (Blogdechollos, Ofertitas, Compradicción, CheapShark, GamerPower)
+  if (fastSources.length > 0) {
+    const results = await Promise.allSettled(
+      fastSources.map(async (source) => ({
+        source,
+        deals: await fetchDealsFromSource(source, affiliateTag, 20, {
+          bypassMemoryCache: true,
+          useConditionalHttp: true,
+        }),
+      }))
+    );
+
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        fetchedBySource.push(result.value);
+      }
     }
+  }
 
-    const deals = await fetchDealsFromSource(source, affiliateTag, 20);
+  // Fuentes de Amazon (CamelCamelCamel) con pausa cortés para evitar rate-limit
+  for (let i = 0; i < amazonSources.length; i++) {
+    const source = amazonSources[i];
+    const deals = await fetchDealsFromSource(source, affiliateTag, 20, {
+      bypassMemoryCache: true,
+      useConditionalHttp: true,
+    });
+    fetchedBySource.push({ source, deals });
+    if (i < amazonSources.length - 1) {
+      await sleep(1000);
+    }
+  }
+
+  const sentBatch: DealSentInput[] = [];
+  const nowMs = Date.now();
+
+  for (const { deals } of fetchedBySource) {
     let sentForSource = 0;
 
     for (const deal of deals) {
       if (sentForSource >= maxPerCategoryPerRun) break;
 
-      const canSend = await shouldSendDeal(
-        deal.id,
-        deal.currentPrice,
-        dedupDays
-      );
-      if (!canSend) continue;
+      if (
+        !shouldSendFromCache(
+          dealsCache,
+          deal.id,
+          deal.currentPrice,
+          dedupDays,
+          nowMs
+        )
+      ) {
+        continue;
+      }
 
-      const recipients: Array<{ user: UserDoc; matchedAlert: KeywordAlert | null }> = [];
+      const recipients: Array<{
+        user: UserDoc;
+        matchedAlert: KeywordAlert | null;
+      }> = [];
       for (const user of activeUsers) {
         const matchedAlert = findMatchingAlert(deal, user.alerts);
         const matchesCat =
@@ -109,7 +196,12 @@ export async function runDealsCheck(): Promise<number> {
         }
       }
 
-      await markDealSent({
+      // Actualizamos caché en memoria inmediatamente para evitar duplicados dentro de la misma pasada
+      dealsCache[toDealCacheKey(deal.id)] = {
+        p: deal.currentPrice,
+        t: nowMs,
+      };
+      sentBatch.push({
         id: deal.id,
         category: deal.category,
         title: deal.title,
@@ -117,17 +209,17 @@ export async function runDealsCheck(): Promise<number> {
       });
 
       sentForSource++;
-      totalSentDeals++;
       console.log(
         `[Worker] Enviado ${deal.id} (${deal.storeName}, -${deal.discountPercent ?? '?'}%, ${deal.category}) a ${recipients.length} usuarios`
       );
     }
-
-    if (source.type === 'amazon_rss') {
-      await sleep(1500);
-    }
   }
 
-  console.log(`[Worker] Revisión completada. Chollos nuevos enviados: ${totalSentDeals}`);
-  return totalSentDeals;
+  // 1 sola escritura en Firestore al final (0 escrituras si no hubo chollos nuevos)
+  await saveDealsBatch(sentBatch, dealsCache, dedupDays);
+
+  console.log(
+    `[Worker] Revisión completada. Chollos nuevos enviados: ${sentBatch.length}`
+  );
+  return sentBatch.length;
 }

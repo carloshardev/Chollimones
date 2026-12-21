@@ -9,7 +9,9 @@
     "test": "vitest run",
     "test-feeds": "tsx scripts/test-feeds.ts",
     "fetch-deals": "tsx scripts/fetch-deals.ts",
-    "set-webhook": "tsx scripts/set-webhook.ts"
+    "set-webhook": "tsx scripts/set-webhook.ts",
+    "cf:dev": "npx wrangler dev --config workers/deals-cron/wrangler.toml",
+    "cf:deploy": "npx wrangler deploy --config workers/deals-cron/wrangler.toml"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
