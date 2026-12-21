@@ -3,66 +3,219 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Chollimones Bot — Chollos en Telegram</title>
+    <title>💰 Chollimones Bot — Bot de Chollos y Ofertas en Telegram (España)</title>
+    <meta
+      name="description"
+      content="Chollimones Bot es un bot gratuito de Telegram que rastrea chollos, bajadas de precio históricas en Amazon España, juegos gratis y ofertas en PcComponentes, MediaMarkt, Nike, Steam y más. Personaliza categorías, % de descuento y alertas por palabra clave."
+    />
+    <meta
+      name="keywords"
+      content="bot de chollos telegram, ofertas amazon españa, chollos tecnologia, chollos ropa, juegos gratis epic steam, alertas de precio amazon, chollimones"
+    />
+    <meta property="og:title" content="💰 Chollimones Bot — Chollos Personalizados en Telegram" />
+    <meta
+      property="og:description"
+      content="Alertas gratis de bajadas reales de precio en Amazon España, PcComponentes, MediaMarkt, Nike, Steam y Epic Games. Sin spam: elige tus categorías, % mínimo y palabras clave."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://chollimones.vercel.app/" />
     <style>
+      * {
+        box-sizing: border-box;
+      }
       body {
         margin: 0;
         font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-        background: #0f172a;
+        background: radial-gradient(circle at top, #1e293b 0%, #0f172a 60%);
         color: #f8fafc;
         min-height: 100vh;
-        display: grid;
-        place-items: center;
-        padding: 24px;
+        padding: 32px 16px;
+        line-height: 1.6;
       }
-      main {
-        max-width: 520px;
-        background: #1e293b;
+      .container {
+        max-width: 780px;
+        margin: 0 auto;
+      }
+      .hero {
+        background: rgba(30, 41, 59, 0.85);
         border: 1px solid #334155;
-        border-radius: 16px;
-        padding: 32px;
+        border-radius: 20px;
+        padding: 36px 28px;
         text-align: center;
+      }
+      .badge {
+        display: inline-block;
+        background: rgba(250, 204, 21, 0.15);
+        color: #fde047;
+        border: 1px solid rgba(250, 204, 21, 0.35);
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        font-weight: 600;
+        margin-bottom: 14px;
       }
       h1 {
         margin: 0 0 12px;
-        font-size: 1.8rem;
+        font-size: 2.1rem;
+        letter-spacing: -0.02em;
       }
-      p {
+      .subtitle {
         color: #cbd5e1;
-        line-height: 1.5;
+        font-size: 1.05rem;
+        max-width: 600px;
+        margin: 0 auto 22px;
       }
       a.btn {
         display: inline-block;
-        margin-top: 16px;
-        padding: 12px 24px;
+        padding: 14px 28px;
         background: #facc15;
         color: #0f172a;
-        font-weight: 700;
+        font-weight: 800;
+        font-size: 1rem;
         text-decoration: none;
-        border-radius: 10px;
+        border-radius: 12px;
+        transition: transform 0.15s ease, background 0.15s ease;
       }
-      small {
-        display: block;
+      a.btn:hover {
+        background: #fde047;
+        transform: translateY(-1px);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 14px;
         margin-top: 24px;
+      }
+      .card {
+        background: rgba(30, 41, 59, 0.7);
+        border: 1px solid #334155;
+        border-radius: 14px;
+        padding: 18px;
+      }
+      .card h2 {
+        margin: 0 0 8px;
+        font-size: 1.05rem;
+        color: #fef08a;
+      }
+      .card p {
+        margin: 0;
+        font-size: 0.92rem;
+        color: #cbd5e1;
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        margin-top: 20px;
+      }
+      .tag {
+        background: #0f172a;
+        border: 1px solid #334155;
+        color: #e2e8f0;
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 0.85rem;
+      }
+      .commands {
+        margin-top: 24px;
+        background: rgba(15, 23, 42, 0.7);
+        border: 1px solid #334155;
+        border-radius: 14px;
+        padding: 20px;
+      }
+      .commands h2 {
+        margin: 0 0 10px;
+        font-size: 1.1rem;
+      }
+      .commands ul {
+        margin: 0;
+        padding-left: 18px;
+        color: #cbd5e1;
+        font-size: 0.93rem;
+      }
+      code {
+        background: #1e293b;
+        color: #fde047;
+        padding: 2px 6px;
+        border-radius: 6px;
+        font-size: 0.88rem;
+      }
+      footer {
+        margin-top: 24px;
+        text-align: center;
         color: #94a3b8;
         font-size: 0.8rem;
       }
     </style>
   </head>
   <body>
-    <main>
-      <h1>🍋 Chollimones Bot</h1>
-      <p>
-        Alertas personalizadas de chollos y bajadas reales de precio en Telegram:
-        elige tus categorías, tu % mínimo de descuento, precio máximo y alertas por palabra clave.
-      </p>
-      <a class="btn" href="https://t.me/chollimones_bot" target="_blank" rel="noopener">
-        Abrir en Telegram
-      </a>
-      <small>
-        En calidad de Afiliado de Amazon, obtengo ingresos por las compras adscritas
-        que cumplen los requisitos aplicables.
-      </small>
-    </main>
+    <div class="container">
+      <section class="hero">
+        <span class="badge">100% Gratis · Sin Spam · Actualizado cada 15 min</span>
+        <h1>💰 Chollimones Bot</h1>
+        <p class="subtitle">
+          Tu radar automático de chollos en Telegram. Rastrea bajadas reales de precio
+          en <strong>Amazon España</strong>, tiendas top (PcComponentes, MediaMarkt, Nike,
+          Zalando, El Corte Inglés, Miravia) y <strong>juegos gratis</strong> de Epic Games y Steam.
+        </p>
+        <a class="btn" href="https://t.me/chollimones_bot" target="_blank" rel="noopener">
+          Abrir @chollimones_bot en Telegram
+        </a>
+
+        <div class="tags">
+          <span class="tag">💻 Tecnología</span>
+          <span class="tag">👟 Ropa y Calzado</span>
+          <span class="tag">🎮 Videojuegos</span>
+          <span class="tag">🎁 Juegos Gratis</span>
+          <span class="tag">🏠 Hogar</span>
+          <span class="tag">🏋️ Deporte</span>
+          <span class="tag">🛠️ Bricolaje</span>
+        </div>
+      </section>
+
+      <section class="grid">
+        <div class="card">
+          <h2>📉 Tu % de descuento</h2>
+          <p>
+            Elige si quieres avisos desde el 20%, 30%, 40%, 50% o 60% de bajada.
+            Activa el modo histórico para filtrar solo bajadas reales.
+          </p>
+        </div>
+        <div class="card">
+          <h2>🎯 Alertas por palabra clave</h2>
+          <p>
+            Crea alertas como <code>/alerta airpods</code> o <code>/alerta nike 60</code>
+            y el bot te avisará al instante cuando baje lo que buscas.
+          </p>
+        </div>
+        <div class="card">
+          <h2>💶 Control de presupuesto</h2>
+          <p>
+            Fija un precio máximo (≤30€, ≤100€, ≤300€ o sin límite) y evita ofertas
+            repetidas gracias a la deduplicación inteligente.
+          </p>
+        </div>
+      </section>
+
+      <section class="commands">
+        <h2>📖 Comandos rápidos en Telegram</h2>
+        <ul>
+          <li><code>/start</code> o <code>/categorias</code> — Elige tus categorías con botones.</li>
+          <li><code>/ajustes</code> — Configura % mínimo, precio máximo y modo histórico.</li>
+          <li><code>/alerta palabra [precio]</code> — Crea una alerta personalizada por producto.</li>
+          <li><code>/buscar</code> — Consulta los mejores chollos activos ahora mismo.</li>
+          <li><code>/pausar</code> y <code>/reanudar</code> — Silencia o reactiva las alertas cuando quieras.</li>
+        </ul>
+      </section>
+
+      <footer>
+        <p>
+          En calidad de Afiliado de Amazon, obtengo ingresos por las compras adscritas
+          que cumplen los requisitos aplicables. Los precios y la disponibilidad están
+          sujetos a cambios en cada tienda.
+        </p>
+      </footer>
+    </div>
   </body>
 </html>

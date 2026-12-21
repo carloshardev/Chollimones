@@ -35,12 +35,12 @@ function buildWelcomeText(user: UserDoc): string {
   const maxPriceLabel =
     user.maxPrice !== null ? `≤ ${user.maxPrice}€` : 'Sin límite';
   return [
-    '🍋 <b>¡Bienvenido a Chollimones Bot!</b>',
+    '💰 <b>¡Bienvenido a Chollimones Bot!</b>',
     '',
-    'Elige las categorías de Amazon de las que quieres recibir alertas.',
-    `📌 <b>Filtro actual:</b> ≥ ${user.minDiscount}% · ${user.onlyHistoric ? 'Solo histórico' : 'Todos'} · Precio: ${maxPriceLabel}`,
+    'Recibe alertas automáticas de chollos y bajadas reales de precio en Amazon España y tiendas top (PcComponentes, MediaMarkt, Nike, Steam, Epic Games y más).',
+    `📌 <b>Filtro actual:</b> ≥ ${user.minDiscount}% · ${user.onlyHistoric ? 'Solo histórico' : 'Todas las tiendas'} · Precio: ${maxPriceLabel}`,
     '',
-    'Pulsa <b>⚙️ Ajustes</b> para cambiar tu % de descuento, precio máximo o modo histórico, o usa /buscar para ver chollos ya.',
+    'Pulsa <b>⚙️ Ajustes</b> para elegir tu % de descuento, precio máximo o modo histórico, usa <b>/alerta palabra</b> para alertas personalizadas o <b>/buscar</b> para ver chollos ahora mismo.',
     '',
     '<i>En calidad de Afiliado de Amazon, obtengo ingresos por las compras adscritas que cumplen los requisitos aplicables.</i>',
   ].join('\n');
