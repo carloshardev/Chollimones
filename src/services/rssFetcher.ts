@@ -114,6 +114,20 @@ function shortHash(value: string): string {
   return hash.toString(16).padStart(16, '0').slice(0, 14);
 }
 
+/**
+ * Normaliza una URL de tienda eliminando parámetros de tracking/afiliado (utm_*, awc, ref...)
+ * para que el dealId sea estable entre ejecuciones y nunca duplique el mismo chollo.
+ */
+function canonicalizeUrlForId(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const pathname = parsed.pathname.replace(/\/+$/, '').toLowerCase();
+    return `${parsed.origin.toLowerCase()}${pathname}`;
+  } catch {
+    return rawUrl.split(/[?#]/)[0].trim().toLowerCase();
+  }
+}
+
 async function fetchTextWithTimeout(
   url: string,
   timeoutMs = 10000,
@@ -283,8 +297,8 @@ async function fetchRss(
       item['content:encoded'] ?? '',
     ].join(' ');
     const itemLink = getItemLink(item);
-    const plainText = `${rawTitle} ${stripHtml(rawBody)}`;
-    const priceInfo = parsePriceInfo(plainText);
+    const plainBody = stripHtml(rawBody);
+    const priceInfo = parsePriceInfo(rawTitle, plainBody);
 
     // Intentamos detectar enlace de Amazon para añadir tag de afiliado
     const amazonCandidates = [
@@ -377,7 +391,7 @@ async function fetchRss(
 
     const detectedCategory: CategoryId | null =
       source.category === 'auto'
-        ? classifySpanishDealCategory(plainText, rssCats)
+        ? classifySpanishDealCategory(rawTitle, rssCats, plainBody)
         : source.category;
 
     if (!detectedCategory) continue;
@@ -395,7 +409,9 @@ async function fetchRss(
       : directStore!.url;
     const storeName = asin ? 'Amazon.es' : directStore!.storeName;
 
-    const dealId = asin ? `amz:${asin}` : `rss:${shortHash(finalUrl)}`;
+    const dealId = asin
+      ? `amz:${asin}`
+      : `rss:${shortHash(canonicalizeUrlForId(finalUrl))}`;
     if (seenInBatch.has(dealId)) continue;
     seenInBatch.add(dealId);
 

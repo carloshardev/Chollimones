@@ -315,22 +315,42 @@ const CATEGORY_KEYWORDS: Array<{ category: CategoryId; keywords: string[] }> = [
   },
 ];
 
-/**
- * Clasifica automáticamente una oferta multitienda (o sub-clasifica una de Amazon)
- * en la categoría temática más específica del bot.
- */
-export function classifySpanishDealCategory(
-  text: string,
-  rssCategories: string[] = []
-): CategoryId | null {
-  const combined = normalizeSearchText(`${rssCategories.join(' ')} ${text}`);
-
+function matchCategoryInText(normalizedText: string): CategoryId | null {
   for (const group of CATEGORY_KEYWORDS) {
     for (const kw of group.keywords) {
-      if (combined.includes(kw)) {
+      if (normalizedText.includes(kw)) {
         return group.category;
       }
     }
+  }
+  return null;
+}
+
+/**
+ * Clasifica automáticamente una oferta multitienda (o sub-clasifica una de Amazon)
+ * priorizando el título del producto antes que las categorías RSS o el cuerpo del artículo,
+ * para evitar que menciones secundarias o enlaces relacionados secuestren la categoría.
+ */
+export function classifySpanishDealCategory(
+  title: string,
+  rssCategories: string[] = [],
+  bodyText = ''
+): CategoryId | null {
+  const fromTitle = matchCategoryInText(normalizeSearchText(title));
+  if (fromTitle) return fromTitle;
+
+  if (rssCategories.length > 0) {
+    const fromRss = matchCategoryInText(
+      normalizeSearchText(rssCategories.join(' '))
+    );
+    if (fromRss) return fromRss;
+  }
+
+  if (bodyText) {
+    const fromBody = matchCategoryInText(
+      normalizeSearchText(bodyText.slice(0, 350))
+    );
+    if (fromBody) return fromBody;
   }
 
   return null;

@@ -91,12 +91,46 @@ function parseEuroAmount(raw: string): number | null {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+const PRICE_REGEX =
+  /(?:€\s*(\d{1,5}(?:[.,]\d{1,3})?)|(\d{1,5}(?:[.,]\d{1,3})?)\s*(?:€|euros?\b|eur\b))/gi;
+
+const SHIPPING_BEFORE_RE =
+  /(?:env[ií]o|gastos\s+de\s+env[ií]o|portes|suscripci[oó]n|cuota|desde\s+solo)\s*(?:de|por|:)?\s*$/i;
+const MONTHLY_AFTER_RE = /^\s*(?:\/\s*mes|al\s+mes|mensual(?:es)?|€\/mes)\b/i;
+
+const EXPLICIT_OLD_PRICE_RE =
+  /(?:antes|pvp|precio\s+(?:oficial|habitual|recomendado|anterior)|en\s+lugar\s+de|frente\s+a(?:\s+los)?|bajando\s+de|desde\s+los)\s*(?:de\s*)?€?\s*(\d{1,5}(?:[.,]\d{1,3})?)\s*(?:€|euros?\b|eur\b)?/i;
+
+function extractEuroPrices(text: string): number[] {
+  const prices: number[] = [];
+  for (const match of text.matchAll(PRICE_REGEX)) {
+    const raw = match[1] || match[2];
+    const value = parseEuroAmount(raw);
+    if (value === null) continue;
+
+    const index = match.index ?? 0;
+    const before = text.slice(Math.max(0, index - 35), index);
+    const after = text.slice(index + match[0].length, index + match[0].length + 20);
+
+    if (SHIPPING_BEFORE_RE.test(before) || MONTHLY_AFTER_RE.test(after)) {
+      continue;
+    }
+
+    prices.push(value);
+  }
+  return prices;
+}
+
 /**
- * Intenta extraer precio actual, precio anterior y % de descuento desde texto/título RSS.
+ * Intenta extraer precio actual, precio anterior y % de descuento desde título y cuerpo RSS.
+ * Si se pasa `bodyText` por separado, prioriza siempre el precio del título para evitar
+ * confundirlo con gastos de envío o accesorios mencionados en el cuerpo del artículo.
  */
-export function parsePriceInfo(text: string): PriceInfo {
+export function parsePriceInfo(titleOrText: string, bodyText?: string): PriceInfo {
+  const combined = bodyText ? `${titleOrText} ${bodyText}` : titleOrText;
+
   // Formato CamelCamelCamel: "down 48.28% (28,00€) to 29,99€ from 57,99€"
-  const camelMatch = text.match(
+  const camelMatch = combined.match(
     /down\s+(\d{1,2}(?:[.,]\d+)?)\s*%[^€]*?\([^)]+\)\s*to\s*€?\s*(\d{1,5}(?:[.,]\d{2})?)\s*€?\s*from\s*€?\s*(\d{1,5}(?:[.,]\d{2})?)\s*€?/i
   );
   if (camelMatch) {
@@ -108,7 +142,7 @@ export function parsePriceInfo(text: string): PriceInfo {
     return { currentPrice, oldPrice, discountPercent };
   }
 
-  const discountMatch = text.match(
+  const discountMatch = (bodyText ? `${titleOrText} ${bodyText.slice(0, 350)}` : titleOrText).match(
     /(?:down\s+|-)(\d{1,2}(?:[.,]\d+)?)%|(\d{1,2}(?:[.,]\d+)?)%\s*(?:off|descuento)/i
   );
   let discountPercent = discountMatch
@@ -117,22 +151,50 @@ export function parsePriceInfo(text: string): PriceInfo {
       )
     : null;
 
-  const priceMatches = [
-    ...text.matchAll(/(?:€\s*(\d{1,5}(?:[.,]\d{2})?)|(\d{1,5}(?:[.,]\d{2})?)\s*€)/g),
-  ]
-    .map((m) => parseEuroAmount(m[1] || m[2]))
-    .filter((n): n is number => n !== null);
+  const titlePrices = extractEuroPrices(titleOrText);
+  const bodySnippet = bodyText ? bodyText.slice(0, 450) : '';
+  const bodyPrices = bodySnippet ? extractEuroPrices(bodySnippet) : [];
 
   let currentPrice: number | null = null;
   let oldPrice: number | null = null;
 
-  if (priceMatches.length === 1) {
-    currentPrice = priceMatches[0];
-  } else if (priceMatches.length >= 2) {
-    const min = Math.min(priceMatches[0], priceMatches[1]);
-    const max = Math.max(priceMatches[0], priceMatches[1]);
-    currentPrice = min;
-    oldPrice = max > min ? max : null;
+  if (titlePrices.length === 1) {
+    // El título indica explícitamente el precio del chollo (ej. "por solo 449 euros")
+    currentPrice = titlePrices[0];
+
+    // Solo tomamos precio anterior del cuerpo si aparece con marcador explícito ("antes X€", "PVP X€")
+    const oldMatch = bodySnippet.match(EXPLICIT_OLD_PRICE_RE);
+    if (oldMatch?.[1]) {
+      const candidateOld = parseEuroAmount(oldMatch[1]);
+      if (
+        candidateOld !== null &&
+        candidateOld > currentPrice &&
+        currentPrice / candidateOld >= 0.15
+      ) {
+        oldPrice = candidateOld;
+      }
+    }
+  } else if (titlePrices.length >= 2) {
+    const min = Math.min(titlePrices[0], titlePrices[1]);
+    const max = Math.max(titlePrices[0], titlePrices[1]);
+    if (max > min && min / max >= 0.15) {
+      currentPrice = min;
+      oldPrice = max;
+    } else {
+      currentPrice = titlePrices[0];
+    }
+  } else if (bodyPrices.length === 1) {
+    currentPrice = bodyPrices[0];
+  } else if (bodyPrices.length >= 2) {
+    const min = Math.min(bodyPrices[0], bodyPrices[1]);
+    const max = Math.max(bodyPrices[0], bodyPrices[1]);
+    // Evita emparejar un precio de accesorio/envío (ej. 8,99€) con un producto caro (449€)
+    if (max > min && min / max >= 0.15) {
+      currentPrice = min;
+      oldPrice = max;
+    } else {
+      currentPrice = bodyPrices[0];
+    }
   }
 
   if (

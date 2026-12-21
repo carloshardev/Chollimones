@@ -73,6 +73,32 @@ describe('amazon service', () => {
       'https://www.amazon.es/dp/B09Y2MYL5C',
     ]);
   });
+
+  it('prioriza el precio del título en euros y no se confunde con envíos o accesorios del cuerpo', () => {
+    const title =
+      'Alerta chollo: MediaMarkt tiene portátiles HP baratos con 16 GB de RAM, ideales para trabajar y estudiar, por solo 449 euros';
+    const body =
+      'Este portátil baja hoy en MediaMarkt con gastos de envío de 8,99 € o funda por 8,99 €. Antes 599 € en tienda oficial.';
+    const info = parsePriceInfo(title, body);
+    expect(info.currentPrice).toBe(449);
+    expect(info.oldPrice).toBe(599);
+    expect(info.discountPercent).toBe(25);
+
+    const infoNoOld = parsePriceInfo(
+      title,
+      'Disponible hoy con envío por 8,99 € y ratón desde 8,99 €.'
+    );
+    expect(infoNoOld.currentPrice).toBe(449);
+    expect(infoNoOld.oldPrice).toBeNull();
+    expect(infoNoOld.discountPercent).toBeNull();
+  });
+
+  it('prioriza el título al clasificar para que menciones de PS5 en el cuerpo no secuestren un portátil', () => {
+    const title =
+      'Alerta chollo: MediaMarkt tiene portátiles HP baratos con 16 GB de RAM, ideales para trabajar y estudiar, por solo 449 euros';
+    const body = 'También puedes ver ofertas de PS5 y Nintendo Switch en nuestra web.';
+    expect(classifySpanishDealCategory(title, [], body)).toBe('tech');
+  });
 });
 
 describe('telegram formatting', () => {
