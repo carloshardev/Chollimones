@@ -82,7 +82,9 @@ function normalizeUser(
 
   return {
     chatId,
-    username: data.username ?? fallbackUsername,
+    ...(data.username ?? fallbackUsername
+      ? { username: data.username ?? fallbackUsername }
+      : {}),
     categories,
     paused: Boolean(data.paused),
     minDiscount,
