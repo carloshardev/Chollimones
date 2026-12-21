@@ -31,6 +31,7 @@ export interface UserDoc {
   onlyHistoric: boolean;
   maxPrice: number | null;
   alerts: KeywordAlert[];
+  awaitingAlert: boolean;
 }
 
 export interface UserSettingsPatch {
@@ -91,6 +92,7 @@ function normalizeUser(
     onlyHistoric,
     maxPrice,
     alerts,
+    awaitingAlert: Boolean(data.awaitingAlert),
   };
 }
 
@@ -216,6 +218,33 @@ export async function updateUserSettings(
       minDiscount: updated.minDiscount,
       onlyHistoric: updated.onlyHistoric,
       maxPrice: updated.maxPrice,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  return updated;
+}
+
+export async function setUserAwaitingAlert(
+  chatId: number,
+  awaitingAlert: boolean
+): Promise<UserDoc> {
+  const user = await ensureUser(chatId);
+  const updated: UserDoc = { ...user, awaitingAlert };
+
+  if (isLocalStorageMode()) {
+    const db = readLocalDb();
+    db.users[String(chatId)] = { ...updated, updatedAt: Date.now() };
+    writeLocalDb(db);
+    return updated;
+  }
+
+  const db = getDb();
+  await db.collection(USERS_COLLECTION).doc(String(chatId)).set(
+    {
+      chatId,
+      awaitingAlert,
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true }

@@ -77,9 +77,19 @@ export function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export const POPULAR_BRANDS = [
+  'Nike',
+  'Adidas',
+  'Apple',
+  'Sony',
+  'Samsung',
+  'LEGO',
+] as const;
+
 export function buildCategoryKeyboard(
   selected: CategoryId[],
-  paused: boolean
+  paused: boolean,
+  alertsCount = 0
 ): InlineKeyboardMarkup {
   const rows: InlineKeyboardButton[][] = [];
 
@@ -95,6 +105,18 @@ export function buildCategoryKeyboard(
       })
     );
   }
+
+  const alertsLabel =
+    alertsCount > 0
+      ? `🎯 Marcas y palabras (${alertsCount})`
+      : '🎯 Marcas y palabras clave';
+
+  rows.push([
+    {
+      text: alertsLabel,
+      callback_data: 'menu:alerts',
+    },
+  ]);
 
   rows.push([
     {
@@ -167,14 +189,14 @@ export function buildSettingsKeyboard(user: UserDoc): InlineKeyboardMarkup {
 }
 
 export function formatAlertsText(user: UserDoc): string {
+  const header = '🎯 <b>Marcas y palabras clave</b>\n';
+
   if (user.alerts.length === 0) {
     return [
-      '🔔 <b>Tus alertas por palabra clave</b>',
+      header,
+      'Activa marcas rápidas abajo o pulsa <b>➕ Escribir otra marca/palabra</b> para seguir cualquier producto (ej: <code>airpods</code>, <code>nike 60</code>, <code>ps5</code>).',
       '',
-      'Todavía no tienes ninguna alerta.',
-      'Crea una así:',
-      '• <code>/alerta airpods</code>',
-      '• <code>/alerta nike 60</code> <i>(solo si cuesta ≤ 60€)</i>',
+      '<i>Te avisaremos en cuanto aparezca una oferta que coincida, aunque no tengas esa categoría activada.</i>',
     ].join('\n');
   }
 
@@ -186,24 +208,54 @@ export function formatAlertsText(user: UserDoc): string {
     .join('\n');
 
   return [
-    '🔔 <b>Tus alertas por palabra clave</b>',
-    '',
+    header,
+    '<b>Tus alertas activas:</b>',
     list,
     '',
-    'Pulsa una alerta abajo para borrarla, o usa <code>/alerta palabra [precioMax]</code> para añadir otra.',
+    'Pulsa una alerta con ❌ para borrarla, activa una marca rápida o pulsa <b>➕ Escribir otra marca/palabra</b>.',
   ].join('\n');
 }
 
 export function buildAlertsKeyboard(user: UserDoc): InlineKeyboardMarkup {
-  const rows: InlineKeyboardButton[][] = user.alerts.map((a) => {
+  const rows: InlineKeyboardButton[][] = [];
+
+  // Botones de marcas rápidas (3 por fila)
+  const activeSet = new Set(user.alerts.map((a) => a.keyword.toLowerCase()));
+  for (let i = 0; i < POPULAR_BRANDS.length; i += 3) {
+    rows.push(
+      POPULAR_BRANDS.slice(i, i + 3).map((brand) => {
+        const lower = brand.toLowerCase();
+        const isActive = activeSet.has(lower);
+        return {
+          text: isActive ? `✅ ${brand}` : `➕ ${brand}`,
+          callback_data: `brand:${lower}`,
+        };
+      })
+    );
+  }
+
+  // Botón para escribir cualquier marca o palabra libre
+  rows.push([
+    {
+      text: '➕ Escribir otra marca o palabra',
+      callback_data: 'alert:prompt',
+    },
+  ]);
+
+  // Botones para borrar alertas personalizadas (que no sean marcas rápidas o tengan precio)
+  const popularLower = new Set<string>(POPULAR_BRANDS.map((b) => b.toLowerCase()));
+  const customAlerts = user.alerts.filter(
+    (a) => !popularLower.has(a.keyword.toLowerCase()) || a.maxPrice !== null
+  );
+  for (const a of customAlerts) {
     const priceStr = a.maxPrice !== null ? ` ≤${a.maxPrice}€` : '';
-    return [
+    rows.push([
       {
         text: `❌ ${a.keyword}${priceStr}`,
         callback_data: `delalert:${a.keyword.slice(0, 48)}`,
       },
-    ];
-  });
+    ]);
+  }
 
   rows.push([{ text: '⬅️ Volver a categorías', callback_data: 'menu:categories' }]);
 

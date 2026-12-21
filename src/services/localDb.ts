@@ -16,6 +16,7 @@ export interface LocalUserRecord {
   onlyHistoric: boolean;
   maxPrice: number | null;
   alerts?: KeywordAlert[];
+  awaitingAlert?: boolean;
   updatedAt: number;
 }
 

@@ -25,6 +25,7 @@ import {
   addUserAlert,
   ensureUser,
   removeUserAlert,
+  setUserAwaitingAlert,
   setUserPaused,
   toggleUserCategory,
   updateUserSettings,
@@ -46,86 +47,119 @@ function buildWelcomeText(user: UserDoc): string {
   ].join('\n');
 }
 
+function parseAlertInput(rawArgs: string): {
+  keyword: string;
+  maxPrice: number | null;
+} {
+  const parts = rawArgs.trim().split(/\s+/);
+  let maxPrice: number | null = null;
+  if (
+    parts.length >= 2 &&
+    /^\d+(?:[.,]\d{1,2})?€?$/.test(parts[parts.length - 1])
+  ) {
+    const parsed = Number.parseFloat(
+      parts[parts.length - 1].replace('€', '').replace(',', '.')
+    );
+    if (Number.isFinite(parsed) && parsed > 0) {
+      maxPrice = parsed;
+      parts.pop();
+    }
+  }
+  return { keyword: parts.join(' ').trim(), maxPrice };
+}
+
+async function saveAlertAndReply(
+  chatId: number,
+  rawArgs: string
+): Promise<void> {
+  const { keyword, maxPrice } = parseAlertInput(rawArgs);
+  if (keyword.length < 2) {
+    await sendMessage(
+      chatId,
+      '⚠️ Escribe una marca o palabra clave de al menos 2 letras (ej. <code>airpods</code> o <code>nike 60</code>).'
+    );
+    return;
+  }
+
+  const { user, limitReached } = await addUserAlert(chatId, keyword, maxPrice);
+  if (user.awaitingAlert) {
+    await setUserAwaitingAlert(chatId, false);
+  }
+
+  if (limitReached) {
+    await sendMessage(
+      chatId,
+      `⚠️ Has alcanzado el máximo de ${MAX_ALERTS_PER_USER} alertas. Borra alguna abajo para añadir otra.`,
+      buildAlertsKeyboard(user)
+    );
+    return;
+  }
+
+  const priceLabel = maxPrice !== null ? ` (≤ ${maxPrice} €)` : '';
+  await sendMessage(
+    chatId,
+    `✅ Alerta guardada: <b>${keyword}</b>${priceLabel}.\nTe avisaré en cuanto aparezca una oferta que coincida.\n\n${formatAlertsText(user)}`,
+    buildAlertsKeyboard(user)
+  );
+}
+
 export async function handleTelegramUpdate(
   update: TelegramUpdate
 ): Promise<void> {
   if (update.message?.text) {
     const chatId = update.message.chat.id;
     const username = update.message.from?.username;
-    const command = update.message.text
-      .trim()
-      .split(/\s+/)[0]
-      .split('@')[0]
-      .toLowerCase();
+    const rawText = update.message.text.trim();
+    const isCommand = rawText.startsWith('/');
+
+    if (!isCommand) {
+      const user = await ensureUser(chatId, username);
+      if (user.awaitingAlert) {
+        await saveAlertAndReply(chatId, rawText);
+      }
+      return;
+    }
+
+    const command = rawText.split(/\s+/)[0].split('@')[0].toLowerCase();
 
     if (command === '/start' || command === '/categorias') {
       const user = await ensureUser(chatId, username);
+      if (user.awaitingAlert) await setUserAwaitingAlert(chatId, false);
       await sendMessage(
         chatId,
         buildWelcomeText(user),
-        buildCategoryKeyboard(user.categories, user.paused)
+        buildCategoryKeyboard(user.categories, user.paused, user.alerts.length)
       );
     } else if (command === '/ajustes') {
       const user = await ensureUser(chatId, username);
+      if (user.awaitingAlert) await setUserAwaitingAlert(chatId, false);
       await sendMessage(
         chatId,
         formatSettingsText(user),
         buildSettingsKeyboard(user)
       );
     } else if (command === '/alerta') {
-      const rawArgs = update.message.text.trim().replace(/^\/alerta(?:@\S+)?\s*/i, '').trim();
+      const rawArgs = rawText.replace(/^\/alerta(?:@\S+)?\s*/i, '').trim();
       if (!rawArgs) {
+        await setUserAwaitingAlert(chatId, true);
         await sendMessage(
           chatId,
           [
-            '🔔 <b>Cómo crear una alerta por palabra clave:</b>',
-            '• <code>/alerta airpods</code>',
-            '• <code>/alerta nike 60</code> <i>(solo si cuesta ≤ 60€)</i>',
+            '✍️ <b>Escribe ahora la marca o palabra clave</b> que quieres seguir.',
             '',
-            'Usa /alertas para ver o borrar las que ya tienes.',
+            'Ejemplos:',
+            '• <code>airpods</code>',
+            '• <code>nike 60</code> <i>(solo si cuesta ≤ 60€)</i>',
+            '• <code>north face</code>',
           ].join('\n')
         );
         return;
       }
 
-      const parts = rawArgs.split(/\s+/);
-      let maxPrice: number | null = null;
-      if (parts.length >= 2 && /^\d+(?:[.,]\d{1,2})?€?$/.test(parts[parts.length - 1])) {
-        const parsed = Number.parseFloat(
-          parts[parts.length - 1].replace('€', '').replace(',', '.')
-        );
-        if (Number.isFinite(parsed) && parsed > 0) {
-          maxPrice = parsed;
-          parts.pop();
-        }
-      }
-
-      const keyword = parts.join(' ').trim();
-      if (keyword.length < 2) {
-        await sendMessage(
-          chatId,
-          '⚠️ Escribe una palabra clave de al menos 2 letras (ej. <code>/alerta airpods</code>).'
-        );
-        return;
-      }
-
-      const { user, limitReached } = await addUserAlert(chatId, keyword, maxPrice);
-      if (limitReached) {
-        await sendMessage(
-          chatId,
-          `⚠️ Has alcanzado el máximo de ${MAX_ALERTS_PER_USER} alertas. Borra alguna en /alertas para añadir otra.`
-        );
-        return;
-      }
-
-      const priceLabel = maxPrice !== null ? ` (≤ ${maxPrice} €)` : '';
-      await sendMessage(
-        chatId,
-        `✅ Alerta guardada: <b>${keyword}</b>${priceLabel}.\nTe avisaré en cuanto detecte una bajada que coincida.`,
-        buildAlertsKeyboard(user)
-      );
-    } else if (command === '/alertas') {
+      await saveAlertAndReply(chatId, rawArgs);
+    } else if (command === '/alertas' || command === '/marcas') {
       const user = await ensureUser(chatId, username);
+      if (user.awaitingAlert) await setUserAwaitingAlert(chatId, false);
       await sendMessage(
         chatId,
         formatAlertsText(user),
@@ -235,7 +269,7 @@ export async function handleTelegramUpdate(
         await editMessageReplyMarkup(
           chatId,
           messageId,
-          buildCategoryKeyboard(user.categories, user.paused)
+          buildCategoryKeyboard(user.categories, user.paused, user.alerts.length)
         );
         await answerCallbackQuery(
           callbackId,
@@ -248,7 +282,7 @@ export async function handleTelegramUpdate(
       await editMessageReplyMarkup(
         chatId,
         messageId,
-        buildCategoryKeyboard(user.categories, user.paused)
+        buildCategoryKeyboard(user.categories, user.paused, user.alerts.length)
       );
       await answerCallbackQuery(
         callbackId,
@@ -263,15 +297,64 @@ export async function handleTelegramUpdate(
         buildSettingsKeyboard(user)
       );
       await answerCallbackQuery(callbackId);
+    } else if (data === 'menu:alerts') {
+      const user = await ensureUser(chatId);
+      await editMessageText(
+        chatId,
+        messageId,
+        formatAlertsText(user),
+        buildAlertsKeyboard(user)
+      );
+      await answerCallbackQuery(callbackId);
     } else if (data === 'menu:categories') {
       const user = await ensureUser(chatId);
       await editMessageText(
         chatId,
         messageId,
         buildWelcomeText(user),
-        buildCategoryKeyboard(user.categories, user.paused)
+        buildCategoryKeyboard(user.categories, user.paused, user.alerts.length)
       );
       await answerCallbackQuery(callbackId);
+    } else if (data === 'alert:prompt') {
+      await setUserAwaitingAlert(chatId, true);
+      await answerCallbackQuery(callbackId, 'Escribe la marca o palabra');
+      await sendMessage(
+        chatId,
+        [
+          '✍️ <b>Escribe ahora la marca o palabra clave</b> que quieres seguir.',
+          '',
+          'Ejemplos:',
+          '• <code>airpods</code>',
+          '• <code>nike 60</code> <i>(solo si cuesta ≤ 60€)</i>',
+          '• <code>north face</code>',
+        ].join('\n')
+      );
+    } else if (data.startsWith('brand:')) {
+      const brand = data.slice('brand:'.length);
+      const current = await ensureUser(chatId);
+      const exists = current.alerts.some(
+        (a) => a.keyword.toLowerCase() === brand.toLowerCase()
+      );
+      let user: UserDoc;
+      if (exists) {
+        user = await removeUserAlert(chatId, brand);
+        await answerCallbackQuery(callbackId, `Quitada: ${brand}`);
+      } else {
+        const res = await addUserAlert(chatId, brand, null);
+        user = res.user;
+        await answerCallbackQuery(
+          callbackId,
+          res.limitReached
+            ? `Máximo ${MAX_ALERTS_PER_USER} alertas`
+            : `Añadida marca: ${brand}`
+        );
+      }
+      await editMessageText(
+        chatId,
+        messageId,
+        formatAlertsText(user),
+        buildAlertsKeyboard(user)
+      );
     } else if (data.startsWith('set:discount:')) {
       const value = Number.parseInt(data.slice('set:discount:'.length), 10);
       if ((ALLOWED_DISCOUNTS as readonly number[]).includes(value)) {
