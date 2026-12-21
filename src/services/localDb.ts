@@ -20,7 +20,7 @@ export interface LocalUserRecord {
 }
 
 export interface LocalDealRecord {
-  asin: string;
+  id: string;
   category: CategoryId;
   title: string;
   lastPrice: number | null;

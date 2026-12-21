@@ -13,14 +13,21 @@ export function matchesUserFilters(
   deal: DealMessageData,
   user: Pick<UserDoc, 'minDiscount' | 'onlyHistoric' | 'maxPrice'>
 ): boolean {
-  if (
-    deal.discountPercent === null ||
-    deal.discountPercent < user.minDiscount
-  ) {
-    return false;
+  // Los juegos 100% gratis siempre pasan los filtros de descuento y precio
+  if (deal.currentPrice === 0 && deal.discountPercent === 100) {
+    return true;
   }
 
   if (user.onlyHistoric && !deal.isPriceDropSource) {
+    return false;
+  }
+
+  if (deal.discountPercent !== null) {
+    if (deal.discountPercent < user.minDiscount) {
+      return false;
+    }
+  } else if (user.onlyHistoric) {
+    // En modo estricto de histórico exigimos % conocido
     return false;
   }
 

@@ -6,11 +6,18 @@ import { isLocalStorageMode, readLocalDb, writeLocalDb } from './localDb.js';
 const DEALS_COLLECTION = 'deals_seen';
 
 interface DealSeenDoc {
-  asin: string;
+  id: string;
   category: CategoryId;
   title: string;
   lastPrice: number | null;
   lastSentAt: Timestamp;
+}
+
+/**
+ * Sanitiza un ID de chollo para usarlo como clave de documento en Firestore.
+ */
+function sanitizeDocId(dealId: string): string {
+  return dealId.replace(/[/\\#?[\]]/g, '_').slice(0, 120);
 }
 
 /**
@@ -20,15 +27,16 @@ interface DealSeenDoc {
  * - El precio actual ha bajado al menos un 10% respecto al último precio enviado.
  */
 export async function shouldSendDeal(
-  asin: string,
+  dealId: string,
   currentPrice: number | null,
   dedupDays = 7
 ): Promise<boolean> {
+  const key = sanitizeDocId(dealId);
   const dedupWindowMs = dedupDays * 24 * 60 * 60 * 1000;
 
   if (isLocalStorageMode()) {
     const db = readLocalDb();
-    const record = db.deals_seen[asin];
+    const record = db.deals_seen[key];
     if (!record) return true;
 
     const ageMs = Date.now() - record.lastSentAt;
@@ -47,7 +55,7 @@ export async function shouldSendDeal(
   }
 
   const db = getDb();
-  const snap = await db.collection(DEALS_COLLECTION).doc(asin).get();
+  const snap = await db.collection(DEALS_COLLECTION).doc(key).get();
 
   if (!snap.exists) {
     return true;
@@ -74,15 +82,17 @@ export async function shouldSendDeal(
 }
 
 export async function markDealSent(params: {
-  asin: string;
+  id: string;
   category: CategoryId;
   title: string;
   price: number | null;
 }): Promise<void> {
+  const key = sanitizeDocId(params.id);
+
   if (isLocalStorageMode()) {
     const db = readLocalDb();
-    db.deals_seen[params.asin] = {
-      asin: params.asin,
+    db.deals_seen[key] = {
+      id: params.id,
       category: params.category,
       title: params.title,
       lastPrice: params.price,
@@ -93,9 +103,9 @@ export async function markDealSent(params: {
   }
 
   const db = getDb();
-  await db.collection(DEALS_COLLECTION).doc(params.asin).set(
+  await db.collection(DEALS_COLLECTION).doc(key).set(
     {
-      asin: params.asin,
+      id: params.id,
       category: params.category,
       title: params.title,
       lastPrice: params.price,

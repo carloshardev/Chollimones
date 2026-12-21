@@ -155,7 +155,7 @@ export async function handleTelegramUpdate(
           ? FEED_SOURCES
           : FEED_SOURCES.filter((s) => user.categories.includes(s.category));
 
-      const sentAsins = new Set<string>();
+      const sentIds = new Set<string>();
       let count = 0;
 
       for (const source of matchingSources) {
@@ -163,7 +163,7 @@ export async function handleTelegramUpdate(
         const deals = await fetchDealsFromSource(source, affiliateTag, 20);
         for (const deal of deals) {
           if (count >= 4) break;
-          if (sentAsins.has(deal.asin)) continue;
+          if (sentIds.has(deal.id)) continue;
 
           const matchedAlert = findMatchingAlert(deal, user.alerts);
           const matchesCat =
@@ -172,12 +172,12 @@ export async function handleTelegramUpdate(
 
           if (!matchedAlert && !matchesCat) continue;
 
-          sentAsins.add(deal.asin);
+          sentIds.add(deal.id);
           const formatted = formatDealMessage(deal, matchedAlert);
           await sendMessage(chatId, formatted.text, formatted.reply_markup);
           count++;
         }
-        if (count < 4) {
+        if (count < 4 && source.type === 'amazon_rss') {
           await new Promise((r) => setTimeout(r, 1200));
         }
       }

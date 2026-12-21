@@ -11,15 +11,18 @@ import {
 } from './users.js';
 
 export interface DealMessageData {
-  asin: string;
+  id: string;
+  asin?: string;
   title: string;
   category: CategoryId;
-  affiliateUrl: string;
+  storeName: string;
+  url: string;
   currentPrice: number | null;
   oldPrice: number | null;
   discountPercent: number | null;
   sourceName: string;
   isPriceDropSource?: boolean;
+  isAffiliate?: boolean;
 }
 
 export interface InlineKeyboardButton {
@@ -225,7 +228,13 @@ export function formatDealMessage(
 
   lines.push(`🔥 <b>${escapeHtml(deal.title)}</b>`, '');
 
-  if (deal.currentPrice !== null) {
+  if (deal.currentPrice === 0) {
+    const oldStr =
+      deal.oldPrice !== null
+        ? ` <s>${deal.oldPrice.toFixed(2).replace('.', ',')} €</s>`
+        : '';
+    lines.push(`🎁 <b>GRATIS</b>${oldStr} <b>(-100%)</b>`);
+  } else if (deal.currentPrice !== null) {
     const currentStr = `${deal.currentPrice.toFixed(2).replace('.', ',')} €`;
     const oldStr =
       deal.oldPrice !== null
@@ -238,20 +247,30 @@ export function formatDealMessage(
     lines.push(`📉 Descuento detectado: <b>-${deal.discountPercent}%</b>`);
   }
 
-  if (deal.isPriceDropSource) {
+  if (deal.isPriceDropSource && deal.currentPrice !== 0) {
     lines.push('📊 <i>Bajada fuerte detectada en histórico de precios</i>');
   }
 
+  lines.push(`🏪 <b>Tienda:</b> ${escapeHtml(deal.storeName)}`);
   lines.push(`🏷️ ${cat.emoji} ${cat.hashtag}`);
   lines.push('');
-  lines.push('<i>Precio sujeto a cambios en Amazon. Enlace de afiliado.</i>');
+  lines.push(
+    deal.isAffiliate
+      ? '<i>Precio sujeto a cambios en Amazon. Enlace de afiliado.</i>'
+      : '<i>Precio y disponibilidad sujetos a cambios en la tienda.</i>'
+  );
+
+  const buttonText =
+    deal.currentPrice === 0
+      ? `🎁 Conseguir GRATIS (${deal.storeName})`
+      : deal.isAffiliate
+        ? '🛒 Ver chollo en Amazon'
+        : `🛒 Ver oferta en ${deal.storeName}`;
 
   return {
     text: lines.join('\n'),
     reply_markup: {
-      inline_keyboard: [
-        [{ text: '🛒 Ver chollo en Amazon', url: deal.affiliateUrl }],
-      ],
+      inline_keyboard: [[{ text: buttonText, url: deal.url }]],
     },
   };
 }

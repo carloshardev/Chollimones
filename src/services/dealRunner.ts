@@ -45,7 +45,7 @@ export async function runDealsCheck(): Promise<number> {
       if (sentForSource >= maxPerCategoryPerRun) break;
 
       const canSend = await shouldSendDeal(
-        deal.asin,
+        deal.id,
         deal.currentPrice,
         dedupDays
       );
@@ -103,7 +103,7 @@ export async function runDealsCheck(): Promise<number> {
       }
 
       await markDealSent({
-        asin: deal.asin,
+        id: deal.id,
         category: deal.category,
         title: deal.title,
         price: deal.currentPrice,
@@ -112,11 +112,13 @@ export async function runDealsCheck(): Promise<number> {
       sentForSource++;
       totalSentDeals++;
       console.log(
-        `[Worker] Enviado ASIN ${deal.asin} (-${deal.discountPercent}%, ${deal.category}) a ${recipients.length} usuarios`
+        `[Worker] Enviado ${deal.id} (${deal.storeName}, -${deal.discountPercent ?? '?'}%, ${deal.category}) a ${recipients.length} usuarios`
       );
     }
 
-    await sleep(1500);
+    if (source.type === 'amazon_rss') {
+      await sleep(1500);
+    }
   }
 
   console.log(`[Worker] Revisión completada. Chollos nuevos enviados: ${totalSentDeals}`);

@@ -69,37 +69,64 @@ describe('amazon service', () => {
 describe('telegram formatting', () => {
   it('formatea el mensaje con HTML seguro y botón de afiliado', () => {
     const msg = formatDealMessage({
+      id: 'amz:B09Y2MYL5C',
       asin: 'B09Y2MYL5C',
       title: 'Auriculares <Pro> & Sound',
       category: 'tech',
-      affiliateUrl: 'https://www.amazon.es/dp/B09Y2MYL5C?tag=test-21',
+      storeName: 'Amazon.es',
+      url: 'https://www.amazon.es/dp/B09Y2MYL5C?tag=test-21',
       currentPrice: 199.99,
       oldPrice: 299.99,
       discountPercent: 33,
       sourceName: 'CamelCamelCamel ES',
       isPriceDropSource: true,
+      isAffiliate: true,
     });
 
     expect(msg.text).toContain('Auriculares &lt;Pro&gt; &amp; Sound');
     expect(msg.text).toContain('199,99 €');
     expect(msg.text).toContain('-33%');
+    expect(msg.text).toContain('Amazon.es');
     expect(msg.reply_markup.inline_keyboard[0][0].url).toBe(
       'https://www.amazon.es/dp/B09Y2MYL5C?tag=test-21'
     );
+  });
+
+  it('formatea correctamente juegos 100% gratis', () => {
+    const msg = formatDealMessage({
+      id: 'gp:123',
+      title: 'Juego Gratis Épico',
+      category: 'gratis',
+      storeName: 'Epic Games',
+      url: 'https://www.gamerpower.com/open/test',
+      currentPrice: 0,
+      oldPrice: 29.99,
+      discountPercent: 100,
+      sourceName: 'GamerPower',
+      isPriceDropSource: true,
+      isAffiliate: false,
+    });
+
+    expect(msg.text).toContain('GRATIS');
+    expect(msg.text).toContain('Epic Games');
+    expect(msg.reply_markup.inline_keyboard[0][0].text).toContain('GRATIS');
   });
 });
 
 describe('user deal filters', () => {
   const sampleDeal = {
+    id: 'amz:B09Y2MYL5C',
     asin: 'B09Y2MYL5C',
     title: 'Producto prueba',
     category: 'tech' as const,
-    affiliateUrl: 'https://www.amazon.es/dp/B09Y2MYL5C',
+    storeName: 'Amazon.es',
+    url: 'https://www.amazon.es/dp/B09Y2MYL5C',
     currentPrice: 85,
     oldPrice: 150,
     discountPercent: 43,
     sourceName: 'CamelCamelCamel ES',
     isPriceDropSource: true,
+    isAffiliate: true,
   };
 
   it('filtra correctamente por descuento mínimo, precio máximo y modo histórico', () => {

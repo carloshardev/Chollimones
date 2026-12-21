@@ -7,7 +7,7 @@ async function main(): Promise<void> {
     const deals = await fetchDealsFromSource(source, 'test-21', 20);
     console.log(`\n=== ${source.name} (${source.category}) -> ${deals.length} chollos ===`);
     for (const d of deals.slice(0, 2)) {
-      console.log(`  - [${d.asin}] ${d.title}`);
+      console.log(`  - [${d.id}] (${d.storeName}) ${d.title}`);
       console.log(
         `    Precio: ${d.currentPrice ?? '?'}€ | Antes: ${d.oldPrice ?? '?'}€ | Desc: ${d.discountPercent ?? '?'}%`
       );
