@@ -10,10 +10,13 @@ import {
 } from './dealFilter.js';
 import { fetchDealsFromSource } from './rssFetcher.js';
 import {
+  BOT_USERNAME,
+  LANDING_URL,
   answerCallbackQuery,
   buildAlertsKeyboard,
   buildCategoryKeyboard,
   buildSettingsKeyboard,
+  buildShareBotUrl,
   editMessageReplyMarkup,
   editMessageText,
   formatAlertsText,
@@ -228,6 +231,32 @@ export async function handleTelegramUpdate(
         '▶️ ¡Alertas reactivadas! Seguirás recibiendo chollos de tus categorías.',
         buildCategoryKeyboard(user.categories, user.paused)
       );
+    } else if (command === '/compartir') {
+      const whatsappText = encodeURIComponent(
+        `🔥 Mira este bot gratis de chollos en Telegram (sin spam, te avisa al minuto de tus marcas y juegos gratis): ${LANDING_URL}`
+      );
+      await sendMessage(
+        chatId,
+        [
+          '📤 <b>Comparte Chollimones Bot con tus amigos</b>',
+          '',
+          `🔗 Telegram directo: https://t.me/${BOT_USERNAME}`,
+          `🌐 Web: ${LANDING_URL}`,
+          '',
+          'Pulsa abajo para enviarlo en 1 toque por Telegram o WhatsApp:',
+        ].join('\n'),
+        {
+          inline_keyboard: [
+            [{ text: '✈️ Compartir por Telegram', url: buildShareBotUrl() }],
+            [
+              {
+                text: '💬 Compartir por WhatsApp',
+                url: `https://wa.me/?text=${whatsappText}`,
+              },
+            ],
+          ],
+        }
+      );
     } else if (command === '/ayuda' || command === '/help') {
       await sendMessage(
         chatId,
@@ -239,6 +268,7 @@ export async function handleTelegramUpdate(
           '/alerta <palabra> [precio] - Crear alerta por palabra clave',
           '/alertas - Ver o borrar tus alertas',
           '/buscar - Ver chollos activos ahora con tus filtros',
+          '/compartir - Invitar a amigos al bot',
           '/pausar - Pausar temporalmente las alertas',
           '/reanudar - Reactivar las alertas',
         ].join('\n')

@@ -90,6 +90,16 @@ export const POPULAR_BRANDS = [
   'LEGO',
 ] as const;
 
+export const BOT_USERNAME = 'chollimones_bot';
+export const LANDING_URL = 'https://chollimones.vercel.app/';
+
+export function buildShareBotUrl(): string {
+  const botUrl = `https://t.me/${BOT_USERNAME}`;
+  const shareText =
+    '🔥 Prueba Chollimones Bot (100% gratis): te avisa al minuto en Telegram cuando bajan de precio tus marcas favoritas, chollos de Amazon/PcComponentes/MediaMarkt y juegos gratis, sin spam.';
+  return `https://t.me/share/url?url=${encodeURIComponent(botUrl)}&text=${encodeURIComponent(shareText)}`;
+}
+
 export function buildCategoryKeyboard(
   selected: CategoryId[],
   paused: boolean,
@@ -133,6 +143,10 @@ export function buildCategoryKeyboard(
     {
       text: paused ? '▶️ Reanudar alertas' : '⏸️ Pausar alertas',
       callback_data: paused ? 'pause:off' : 'pause:on',
+    },
+    {
+      text: '📤 Compartir bot',
+      url: buildShareBotUrl(),
     },
   ]);
 
