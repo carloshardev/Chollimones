@@ -11,6 +11,10 @@ import {
   resolveFinalUrl,
 } from './amazon.js';
 import { classifySpanishDealCategory } from './categoryClassifier.js';
+import {
+  extractDirectStoreUrl,
+  isEditorialOrNewsTitle,
+} from './storeLinks.js';
 import type { DealMessageData } from './telegram.js';
 
 interface RawRssItem {
@@ -317,7 +321,26 @@ async function fetchRss(
     }
 
     // Para fuentes multitienda (Blogdechollos, Ofertitas, Compradicción):
-    if (!itemLink) continue;
+    // Exigimos enlace directo a tienda final (Amazon o tienda conocida) y descartamos noticias/blogs.
+    if (isEditorialOrNewsTitle(rawTitle)) continue;
+
+    // Si hay enlaces acortados de Amazon en multitienda, los resolvemos para sacar el ASIN
+    if (!asin && amazonCandidates.length > 0) {
+      for (const candidate of amazonCandidates.slice(0, 2)) {
+        const resolved = await resolveFinalUrl(candidate);
+        const fromResolved = extractAsin(resolved);
+        if (fromResolved) {
+          asin = fromResolved;
+          break;
+        }
+      }
+    }
+
+    const directStore = asin ? null : extractDirectStoreUrl(rawBody);
+    if (!asin && !directStore) {
+      // Sin enlace directo a tienda final -> descartamos para no mandar a noticias/blogs
+      continue;
+    }
 
     const rssCats = toArray(item.category)
       .map((c) => (typeof c === 'string' ? c : c?.['#text'] ?? ''))
@@ -338,13 +361,14 @@ async function fetchRss(
       continue;
     }
 
-    const dealId = asin ? `amz:${asin}` : `rss:${shortHash(itemLink)}`;
+    const finalUrl = asin
+      ? buildAffiliateUrl(asin, affiliateTag)
+      : directStore!.url;
+    const storeName = asin ? 'Amazon.es' : directStore!.storeName;
+
+    const dealId = asin ? `amz:${asin}` : `rss:${shortHash(finalUrl)}`;
     if (seenInBatch.has(dealId)) continue;
     seenInBatch.add(dealId);
-
-    const storeName = asin
-      ? 'Amazon.es'
-      : detectStoreName(plainText, source.name);
 
     deals.push({
       id: dealId,
@@ -352,7 +376,7 @@ async function fetchRss(
       title: cleanDealTitle(rawTitle) || rawTitle,
       category: detectedCategory,
       storeName,
-      url: asin ? buildAffiliateUrl(asin, affiliateTag) : itemLink,
+      url: finalUrl,
       currentPrice: priceInfo.currentPrice,
       oldPrice: priceInfo.oldPrice,
       discountPercent: priceInfo.discountPercent,

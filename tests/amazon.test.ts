@@ -7,6 +7,10 @@ import {
 } from '../src/services/amazon.js';
 import { classifySpanishDealCategory } from '../src/services/categoryClassifier.js';
 import { findMatchingAlert, matchesUserFilters } from '../src/services/dealFilter.js';
+import {
+  extractDirectStoreUrl,
+  isEditorialOrNewsTitle,
+} from '../src/services/storeLinks.js';
 import { formatDealMessage } from '../src/services/telegram.js';
 
 describe('amazon service', () => {
@@ -211,5 +215,25 @@ describe('user deal filters', () => {
     expect(
       classifySpanishDealCategory('Arrancador de coche portátil 2000A')
     ).toBe('motor');
+  });
+
+  it('extrae enlaces directos de tienda y descarta noticias o blogs', () => {
+    expect(
+      extractDirectStoreUrl(
+        'Mira la oferta en <a href="https://www.pccomponentes.com/monitor-oled">PcComponentes</a>'
+      )
+    ).toEqual({
+      url: 'https://www.pccomponentes.com/monitor-oled',
+      storeName: 'PcComponentes',
+    });
+
+    expect(
+      extractDirectStoreUrl(
+        'Lee nuestra noticia en https://www.compradiccion.com/tecnologia/guia-moviles'
+      )
+    ).toBeNull();
+
+    expect(isEditorialOrNewsTitle('Los 5 mejores móviles de 2026')).toBe(true);
+    expect(isEditorialOrNewsTitle('Monitor Samsung OLED 27" a mínimo')).toBe(false);
   });
 });
