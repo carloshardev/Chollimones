@@ -33,6 +33,10 @@ export async function runDealsCheck(): Promise<number> {
       source.category === 'auto' ||
       activeUsers.some(
         (u) =>
+          (source.category === 'tech' &&
+            (u.categories.includes('tech') ||
+              u.categories.includes('moviles') ||
+              u.categories.includes('relojes'))) ||
           (source.category !== 'auto' && u.categories.includes(source.category)) ||
           u.alerts.length > 0
       );

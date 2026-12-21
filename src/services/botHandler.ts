@@ -184,11 +184,18 @@ export async function handleTelegramUpdate(
       );
 
       const affiliateTag = process.env.AMAZON_AFFILIATE_TAG;
+      const needsTechFeed =
+        user.categories.includes('tech') ||
+        user.categories.includes('moviles') ||
+        user.categories.includes('relojes');
       const matchingSources =
         user.alerts.length > 0
           ? FEED_SOURCES
           : FEED_SOURCES.filter(
-              (s) => s.category === 'auto' || user.categories.includes(s.category)
+              (s) =>
+                s.category === 'auto' ||
+                (s.category === 'tech' && needsTechFeed) ||
+                user.categories.includes(s.category)
             );
 
       const sentIds = new Set<string>();

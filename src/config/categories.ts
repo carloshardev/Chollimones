@@ -1,11 +1,16 @@
 export type CategoryId =
   | 'tech'
+  | 'moviles'
   | 'ropa'
+  | 'relojes'
   | 'gaming'
   | 'gratis'
   | 'hogar'
+  | 'belleza'
   | 'deporte'
-  | 'bricolaje';
+  | 'bricolaje'
+  | 'juguetes'
+  | 'motor';
 
 export type FeedSourceType =
   | 'amazon_rss'
@@ -33,15 +38,27 @@ export interface CategoryConfig {
 export const CATEGORIES: Record<CategoryId, CategoryConfig> = {
   tech: {
     id: 'tech',
-    label: 'Tecnología',
+    label: 'Tecnología y PC',
     emoji: '💻',
     hashtag: '#Tecnologia',
+  },
+  moviles: {
+    id: 'moviles',
+    label: 'Móviles y Audio',
+    emoji: '📱',
+    hashtag: '#MovilesYAudio',
   },
   ropa: {
     id: 'ropa',
     label: 'Ropa y Calzado',
     emoji: '👟',
     hashtag: '#Ropa',
+  },
+  relojes: {
+    id: 'relojes',
+    label: 'Relojes',
+    emoji: '⌚',
+    hashtag: '#Relojes',
   },
   gaming: {
     id: 'gaming',
@@ -57,9 +74,15 @@ export const CATEGORIES: Record<CategoryId, CategoryConfig> = {
   },
   hogar: {
     id: 'hogar',
-    label: 'Hogar',
+    label: 'Hogar y Cocina',
     emoji: '🏠',
     hashtag: '#Hogar',
+  },
+  belleza: {
+    id: 'belleza',
+    label: 'Perfumes y Belleza',
+    emoji: '🧴',
+    hashtag: '#Belleza',
   },
   deporte: {
     id: 'deporte',
@@ -72,6 +95,18 @@ export const CATEGORIES: Record<CategoryId, CategoryConfig> = {
     label: 'Bricolaje',
     emoji: '🛠️',
     hashtag: '#Bricolaje',
+  },
+  juguetes: {
+    id: 'juguetes',
+    label: 'Juguetes y LEGO',
+    emoji: '🧸',
+    hashtag: '#Juguetes',
+  },
+  motor: {
+    id: 'motor',
+    label: 'Coche y Moto',
+    emoji: '🚗',
+    hashtag: '#Motor',
   },
 };
 
@@ -134,6 +169,20 @@ export const FEED_SOURCES: FeedSource[] = [
     name: 'CamelCamelCamel ES - Bricolaje y Herramientas',
     url: 'https://es.camelcamelcamel.com/top_drops/feed?t=relative&i=7&s=relative&d=20&bn=bricolaje-y-herramientas',
     category: 'bricolaje',
+    type: 'amazon_rss',
+    isPriceDropSource: true,
+  },
+  {
+    name: 'CamelCamelCamel ES - Juguetes y Juegos',
+    url: 'https://es.camelcamelcamel.com/top_drops/feed?t=relative&i=7&s=relative&d=20&bn=juguetes-y-juegos',
+    category: 'juguetes',
+    type: 'amazon_rss',
+    isPriceDropSource: true,
+  },
+  {
+    name: 'CamelCamelCamel ES - Salud y Cuidado Personal',
+    url: 'https://es.camelcamelcamel.com/top_drops/feed?t=relative&i=7&s=relative&d=20&bn=salud-y-cuidado-personal',
+    category: 'belleza',
     type: 'amazon_rss',
     isPriceDropSource: true,
   },

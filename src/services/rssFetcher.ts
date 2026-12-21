@@ -289,11 +289,21 @@ async function fetchRss(
       if (seenInBatch.has(dealId)) continue;
       seenInBatch.add(dealId);
 
+      const cleanTitle = cleanDealTitle(rawTitle) || rawTitle;
+      // Si viene de Electrónica/Ropa pero es claramente un reloj o móvil/audio, lo clasificamos fino
+      let finalCategory: CategoryId = source.category;
+      if (source.category === 'tech' || source.category === 'ropa') {
+        const refined = classifySpanishDealCategory(cleanTitle);
+        if (refined === 'relojes' || refined === 'moviles') {
+          finalCategory = refined;
+        }
+      }
+
       deals.push({
         id: dealId,
         asin,
-        title: cleanDealTitle(rawTitle) || rawTitle,
-        category: source.category,
+        title: cleanTitle,
+        category: finalCategory,
         storeName: 'Amazon.es',
         url: buildAffiliateUrl(asin, affiliateTag),
         currentPrice: priceInfo.currentPrice,

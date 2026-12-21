@@ -196,5 +196,20 @@ describe('user deal filters', () => {
     expect(
       classifySpanishDealCategory('Taladro percutor Bosch en Leroy Merlin')
     ).toBe('bricolaje');
+    expect(
+      classifySpanishDealCategory('Reloj Casio G-Shock resistente al agua')
+    ).toBe('relojes');
+    expect(
+      classifySpanishDealCategory('Apple AirPods Pro 2 en oferta')
+    ).toBe('moviles');
+    expect(
+      classifySpanishDealCategory('Perfume Calvin Klein Eau de Toilette 200ml')
+    ).toBe('belleza');
+    expect(
+      classifySpanishDealCategory('Set LEGO Star Wars Halcón Milenario')
+    ).toBe('juguetes');
+    expect(
+      classifySpanishDealCategory('Arrancador de coche portátil 2000A')
+    ).toBe('motor');
   });
 });
