@@ -1,6 +1,7 @@
 name = "chollimones-deals-cron"
 main = "index.ts"
 compatibility_date = "2025-05-01"
+workers_dev = false
 
 [triggers]
 # Revisa fuentes rápidas (Blogdechollos, Ofertitas, Compradicción, CheapShark, GamerPower) cada 1 minuto exacto
