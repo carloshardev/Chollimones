@@ -1,0 +1,157 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildAffiliateUrl,
+  extractAmazonUrlsFromText,
+  extractAsin,
+  parsePriceInfo,
+} from '../src/services/amazon.js';
+import { findMatchingAlert, matchesUserFilters } from '../src/services/dealFilter.js';
+import { formatDealMessage } from '../src/services/telegram.js';
+
+describe('amazon service', () => {
+  it('extrae ASIN de distintos formatos de URL', () => {
+    expect(extractAsin('https://www.amazon.es/dp/B09Y2MYL5C?ref=xyz')).toBe(
+      'B09Y2MYL5C'
+    );
+    expect(
+      extractAsin('https://www.amazon.es/gp/product/b08n5wrwnw/ref=ppx')
+    ).toBe('B08N5WRWNW');
+    expect(
+      extractAsin('https://es.camelcamelcamel.com/product/B0C1234567')
+    ).toBe('B0C1234567');
+    expect(extractAsin('https://example.com/sin-asin')).toBeNull();
+  });
+
+  it('construye enlace limpio con tag de afiliado', () => {
+    expect(buildAffiliateUrl('b09y2myl5c', 'chollos-21')).toBe(
+      'https://www.amazon.es/dp/B09Y2MYL5C?tag=chollos-21'
+    );
+    expect(buildAffiliateUrl('B09Y2MYL5C')).toBe(
+      'https://www.amazon.es/dp/B09Y2MYL5C'
+    );
+  });
+
+  it('extrae precios y calcula porcentaje de descuento', () => {
+    const info = parsePriceInfo(
+      'Auriculares Sony bajada de 200,00 € a 140,00 € en Amazon'
+    );
+    expect(info.currentPrice).toBe(140);
+    expect(info.oldPrice).toBe(200);
+    expect(info.discountPercent).toBe(30);
+  });
+
+  it('extrae precios exactos del formato CamelCamelCamel ES', () => {
+    const info = parsePriceInfo(
+      'Apple Funda de Silicona - down 48.28% (28,00€) to 29,99€ from 57,99€'
+    );
+    expect(info.currentPrice).toBe(29.99);
+    expect(info.oldPrice).toBe(57.99);
+    expect(info.discountPercent).toBe(48);
+  });
+
+  it('extrae porcentaje explícito en feeds de bajadas', () => {
+    const info = parsePriceInfo('Zapatillas Nike - down 42% (€49.99)');
+    expect(info.currentPrice).toBe(49.99);
+    expect(info.discountPercent).toBe(42);
+  });
+
+  it('detecta enlaces de Amazon dentro de texto HTML', () => {
+    const urls = extractAmazonUrlsFromText(
+      'Oferta aquí: <a href="https://amzn.to/3abcXYZ">comprar</a> o en https://www.amazon.es/dp/B09Y2MYL5C'
+    );
+    expect(urls).toEqual([
+      'https://amzn.to/3abcXYZ',
+      'https://www.amazon.es/dp/B09Y2MYL5C',
+    ]);
+  });
+});
+
+describe('telegram formatting', () => {
+  it('formatea el mensaje con HTML seguro y botón de afiliado', () => {
+    const msg = formatDealMessage({
+      asin: 'B09Y2MYL5C',
+      title: 'Auriculares <Pro> & Sound',
+      category: 'tech',
+      affiliateUrl: 'https://www.amazon.es/dp/B09Y2MYL5C?tag=test-21',
+      currentPrice: 199.99,
+      oldPrice: 299.99,
+      discountPercent: 33,
+      sourceName: 'CamelCamelCamel ES',
+      isPriceDropSource: true,
+    });
+
+    expect(msg.text).toContain('Auriculares &lt;Pro&gt; &amp; Sound');
+    expect(msg.text).toContain('199,99 €');
+    expect(msg.text).toContain('-33%');
+    expect(msg.reply_markup.inline_keyboard[0][0].url).toBe(
+      'https://www.amazon.es/dp/B09Y2MYL5C?tag=test-21'
+    );
+  });
+});
+
+describe('user deal filters', () => {
+  const sampleDeal = {
+    asin: 'B09Y2MYL5C',
+    title: 'Producto prueba',
+    category: 'tech' as const,
+    affiliateUrl: 'https://www.amazon.es/dp/B09Y2MYL5C',
+    currentPrice: 85,
+    oldPrice: 150,
+    discountPercent: 43,
+    sourceName: 'CamelCamelCamel ES',
+    isPriceDropSource: true,
+  };
+
+  it('filtra correctamente por descuento mínimo, precio máximo y modo histórico', () => {
+    expect(
+      matchesUserFilters(sampleDeal, {
+        minDiscount: 40,
+        onlyHistoric: true,
+        maxPrice: 100,
+      })
+    ).toBe(true);
+
+    expect(
+      matchesUserFilters(sampleDeal, {
+        minDiscount: 50,
+        onlyHistoric: true,
+        maxPrice: null,
+      })
+    ).toBe(false);
+
+    expect(
+      matchesUserFilters(sampleDeal, {
+        minDiscount: 30,
+        onlyHistoric: true,
+        maxPrice: 30,
+      })
+    ).toBe(false);
+
+    expect(
+      matchesUserFilters(
+        { ...sampleDeal, isPriceDropSource: false },
+        { minDiscount: 30, onlyHistoric: true, maxPrice: null }
+      )
+    ).toBe(false);
+  });
+
+  it('detecta alertas por palabra clave ignorando acentos y respetando precio máximo', () => {
+    const deal = {
+      ...sampleDeal,
+      title: 'Auriculares inalámbricos Sony WH-1000XM5',
+      currentPrice: 199,
+    };
+
+    expect(
+      findMatchingAlert(deal, [{ keyword: 'inalambricos', maxPrice: null }])
+    ).toEqual({ keyword: 'inalambricos', maxPrice: null });
+
+    expect(
+      findMatchingAlert(deal, [{ keyword: 'sony', maxPrice: 150 }])
+    ).toBeNull();
+
+    expect(
+      findMatchingAlert(deal, [{ keyword: 'sony', maxPrice: 220 }])
+    ).toEqual({ keyword: 'sony', maxPrice: 220 });
+  });
+});

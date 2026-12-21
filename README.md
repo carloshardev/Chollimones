@@ -1,0 +1,51 @@
+# ChollosBot (Telegram + Amazon Afiliados)
+
+Bot de Telegram gratuito para recibir alertas de chollos de Amazon filtrados por categorías (**Tecnología** y **Ropa**, fácilmente ampliable), con enlaces de afiliado y deduplicación en **Firebase Firestore**.
+
+## Arquitectura (0 €/mes)
+- **Webhook del bot** (`/start`, `/categorias`, botones): Vercel Serverless Function (`api/webhook.ts`).
+- **Buscador de chollos**: GitHub Actions cada 15 min (`scripts/fetch-deals.ts`).
+- **Base de datos**: Firebase Firestore (plan gratuito Spark).
+
+## Puesta en marcha rápida
+
+### 1. Crear bot y canal en Telegram
+1. Habla con `@BotFather` → `/newbot` → guarda el `TELEGRAM_BOT_TOKEN`.
+2. *(Recomendado para Amazon Afiliados)* Crea un **canal público** (ej. `@TuCanalDeChollos`), añade tu bot como administrador con permiso para publicar mensajes y pon en la bio del canal el aviso legal de Afiliados de Amazon.
+
+### 2. Crear proyecto en Firebase (plan Spark gratis)
+1. Crea un proyecto nuevo en [Firebase Console](https://console.firebase.google.com).
+2. Activa **Cloud Firestore** (modo producción).
+3. Ve a **Configuración del proyecto → Cuentas de servicio → Generar nueva clave privada** y descarga el JSON.
+4. Minifica ese JSON en una sola línea para usarlo en `FIREBASE_SERVICE_ACCOUNT_JSON`.
+
+### 3. Variables de entorno
+Copia `.env.example` a `.env` y rellena tus valores:
+```bash
+cp .env.example .env
+```
+
+### 4. Desplegar webhook en Vercel
+1. Sube este repo a GitHub e impórtalo en Vercel.
+2. Añade las mismas variables de `.env` en **Vercel → Settings → Environment Variables**.
+3. Registra el webhook con Telegram:
+```bash
+npm run set-webhook -- https://tu-proyecto.vercel.app/api/webhook
+```
+
+### 5. Activar el cron en GitHub Actions
+En tu repositorio de GitHub → **Settings → Secrets and variables → Actions**, añade:
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_PUBLIC_CHANNEL_ID` *(opcional)*
+- `AMAZON_AFFILIATE_TAG`
+- `FIREBASE_SERVICE_ACCOUNT_JSON`
+
+El workflow `.github/workflows/fetch-deals.yml` correrá automáticamente cada 15 minutos (y puedes lanzarlo manualmente desde la pestaña **Actions**).
+
+## Comandos locales
+```bash
+npm install
+npm test
+npm run build
+npm run fetch-deals
+```

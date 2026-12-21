@@ -1,0 +1,332 @@
+import {
+  CATEGORIES,
+  FEED_SOURCES,
+  isValidCategory,
+} from '../config/categories.js';
+import { findMatchingAlert, matchesUserFilters } from './dealFilter.js';
+import { fetchDealsFromSource } from './rssFetcher.js';
+import {
+  answerCallbackQuery,
+  buildAlertsKeyboard,
+  buildCategoryKeyboard,
+  buildSettingsKeyboard,
+  editMessageReplyMarkup,
+  editMessageText,
+  formatAlertsText,
+  formatDealMessage,
+  formatSettingsText,
+  sendMessage,
+  type TelegramUpdate,
+} from './telegram.js';
+import {
+  ALLOWED_DISCOUNTS,
+  ALLOWED_MAX_PRICES,
+  MAX_ALERTS_PER_USER,
+  addUserAlert,
+  ensureUser,
+  removeUserAlert,
+  setUserPaused,
+  toggleUserCategory,
+  updateUserSettings,
+  type UserDoc,
+} from './users.js';
+
+function buildWelcomeText(user: UserDoc): string {
+  const maxPriceLabel =
+    user.maxPrice !== null ? `≤ ${user.maxPrice}€` : 'Sin límite';
+  return [
+    '🍋 <b>¡Bienvenido a Chollimones Bot!</b>',
+    '',
+    'Elige las categorías de Amazon de las que quieres recibir alertas.',
+    `📌 <b>Filtro actual:</b> ≥ ${user.minDiscount}% · ${user.onlyHistoric ? 'Solo histórico' : 'Todos'} · Precio: ${maxPriceLabel}`,
+    '',
+    'Pulsa <b>⚙️ Ajustes</b> para cambiar tu % de descuento, precio máximo o modo histórico, o usa /buscar para ver chollos ya.',
+    '',
+    '<i>En calidad de Afiliado de Amazon, obtengo ingresos por las compras adscritas que cumplen los requisitos aplicables.</i>',
+  ].join('\n');
+}
+
+export async function handleTelegramUpdate(
+  update: TelegramUpdate
+): Promise<void> {
+  if (update.message?.text) {
+    const chatId = update.message.chat.id;
+    const username = update.message.from?.username;
+    const command = update.message.text
+      .trim()
+      .split(/\s+/)[0]
+      .split('@')[0]
+      .toLowerCase();
+
+    if (command === '/start' || command === '/categorias') {
+      const user = await ensureUser(chatId, username);
+      await sendMessage(
+        chatId,
+        buildWelcomeText(user),
+        buildCategoryKeyboard(user.categories, user.paused)
+      );
+    } else if (command === '/ajustes') {
+      const user = await ensureUser(chatId, username);
+      await sendMessage(
+        chatId,
+        formatSettingsText(user),
+        buildSettingsKeyboard(user)
+      );
+    } else if (command === '/alerta') {
+      const rawArgs = update.message.text.trim().replace(/^\/alerta(?:@\S+)?\s*/i, '').trim();
+      if (!rawArgs) {
+        await sendMessage(
+          chatId,
+          [
+            '🔔 <b>Cómo crear una alerta por palabra clave:</b>',
+            '• <code>/alerta airpods</code>',
+            '• <code>/alerta nike 60</code> <i>(solo si cuesta ≤ 60€)</i>',
+            '',
+            'Usa /alertas para ver o borrar las que ya tienes.',
+          ].join('\n')
+        );
+        return;
+      }
+
+      const parts = rawArgs.split(/\s+/);
+      let maxPrice: number | null = null;
+      if (parts.length >= 2 && /^\d+(?:[.,]\d{1,2})?€?$/.test(parts[parts.length - 1])) {
+        const parsed = Number.parseFloat(
+          parts[parts.length - 1].replace('€', '').replace(',', '.')
+        );
+        if (Number.isFinite(parsed) && parsed > 0) {
+          maxPrice = parsed;
+          parts.pop();
+        }
+      }
+
+      const keyword = parts.join(' ').trim();
+      if (keyword.length < 2) {
+        await sendMessage(
+          chatId,
+          '⚠️ Escribe una palabra clave de al menos 2 letras (ej. <code>/alerta airpods</code>).'
+        );
+        return;
+      }
+
+      const { user, limitReached } = await addUserAlert(chatId, keyword, maxPrice);
+      if (limitReached) {
+        await sendMessage(
+          chatId,
+          `⚠️ Has alcanzado el máximo de ${MAX_ALERTS_PER_USER} alertas. Borra alguna en /alertas para añadir otra.`
+        );
+        return;
+      }
+
+      const priceLabel = maxPrice !== null ? ` (≤ ${maxPrice} €)` : '';
+      await sendMessage(
+        chatId,
+        `✅ Alerta guardada: <b>${keyword}</b>${priceLabel}.\nTe avisaré en cuanto detecte una bajada que coincida.`,
+        buildAlertsKeyboard(user)
+      );
+    } else if (command === '/alertas') {
+      const user = await ensureUser(chatId, username);
+      await sendMessage(
+        chatId,
+        formatAlertsText(user),
+        buildAlertsKeyboard(user)
+      );
+    } else if (command === '/buscar') {
+      const user = await ensureUser(chatId, username);
+      if (user.categories.length === 0 && user.alerts.length === 0) {
+        await sendMessage(
+          chatId,
+          '⚠️ No tienes ninguna categoría ni alerta activa. Elige al menos una abajo:',
+          buildCategoryKeyboard(user.categories, user.paused)
+        );
+        return;
+      }
+
+      const maxPriceStr =
+        user.maxPrice !== null ? ` · ≤ ${user.maxPrice}€` : '';
+      await sendMessage(
+        chatId,
+        `🔎 Buscando chollos (≥ ${user.minDiscount}%${maxPriceStr}) en tus categorías y alertas...`
+      );
+
+      const affiliateTag = process.env.AMAZON_AFFILIATE_TAG;
+      const matchingSources =
+        user.alerts.length > 0
+          ? FEED_SOURCES
+          : FEED_SOURCES.filter((s) => user.categories.includes(s.category));
+
+      const sentAsins = new Set<string>();
+      let count = 0;
+
+      for (const source of matchingSources) {
+        if (count >= 4) break;
+        const deals = await fetchDealsFromSource(source, affiliateTag, 20);
+        for (const deal of deals) {
+          if (count >= 4) break;
+          if (sentAsins.has(deal.asin)) continue;
+
+          const matchedAlert = findMatchingAlert(deal, user.alerts);
+          const matchesCat =
+            user.categories.includes(deal.category) &&
+            matchesUserFilters(deal, user);
+
+          if (!matchedAlert && !matchesCat) continue;
+
+          sentAsins.add(deal.asin);
+          const formatted = formatDealMessage(deal, matchedAlert);
+          await sendMessage(chatId, formatted.text, formatted.reply_markup);
+          count++;
+        }
+        if (count < 4) {
+          await new Promise((r) => setTimeout(r, 1200));
+        }
+      }
+
+      if (count === 0) {
+        await sendMessage(
+          chatId,
+          `😕 Ahora mismo no hay chollos que cumplan tu filtro (≥ ${user.minDiscount}%${maxPriceStr}). Puedes ajustarlo en /ajustes o esperar al aviso automático.`
+        );
+      }
+    } else if (command === '/pausar') {
+      const user = await setUserPaused(chatId, true);
+      await sendMessage(
+        chatId,
+        '⏸️ Alertas pausadas. Pulsa el botón o usa /reanudar cuando quieras volver a recibir chollos.',
+        buildCategoryKeyboard(user.categories, user.paused)
+      );
+    } else if (command === '/reanudar') {
+      const user = await setUserPaused(chatId, false);
+      await sendMessage(
+        chatId,
+        '▶️ ¡Alertas reactivadas! Seguirás recibiendo chollos de tus categorías.',
+        buildCategoryKeyboard(user.categories, user.paused)
+      );
+    } else if (command === '/ayuda' || command === '/help') {
+      await sendMessage(
+        chatId,
+        [
+          '📖 <b>Comandos disponibles:</b>',
+          '/start - Elegir categorías de chollos',
+          '/categorias - Cambiar tus categorías',
+          '/ajustes - Configurar % mínimo, histórico y precio máximo',
+          '/alerta <palabra> [precio] - Crear alerta por palabra clave',
+          '/alertas - Ver o borrar tus alertas',
+          '/buscar - Ver chollos activos ahora con tus filtros',
+          '/pausar - Pausar temporalmente las alertas',
+          '/reanudar - Reactivar las alertas',
+        ].join('\n')
+      );
+    }
+  } else if (update.callback_query?.data && update.callback_query.message) {
+    const { id: callbackId, data, message } = update.callback_query;
+    const chatId = message.chat.id;
+    const messageId = message.message_id;
+
+    if (data.startsWith('toggle:')) {
+      const catId = data.slice('toggle:'.length);
+      if (isValidCategory(catId)) {
+        const user = await toggleUserCategory(chatId, catId);
+        const enabled = user.categories.includes(catId);
+        const catLabel = CATEGORIES[catId].label;
+
+        await editMessageReplyMarkup(
+          chatId,
+          messageId,
+          buildCategoryKeyboard(user.categories, user.paused)
+        );
+        await answerCallbackQuery(
+          callbackId,
+          enabled ? `Activada: ${catLabel}` : `Desactivada: ${catLabel}`
+        );
+      }
+    } else if (data === 'pause:on' || data === 'pause:off') {
+      const paused = data === 'pause:on';
+      const user = await setUserPaused(chatId, paused);
+      await editMessageReplyMarkup(
+        chatId,
+        messageId,
+        buildCategoryKeyboard(user.categories, user.paused)
+      );
+      await answerCallbackQuery(
+        callbackId,
+        paused ? 'Alertas pausadas' : 'Alertas activadas'
+      );
+    } else if (data === 'menu:settings') {
+      const user = await ensureUser(chatId);
+      await editMessageText(
+        chatId,
+        messageId,
+        formatSettingsText(user),
+        buildSettingsKeyboard(user)
+      );
+      await answerCallbackQuery(callbackId);
+    } else if (data === 'menu:categories') {
+      const user = await ensureUser(chatId);
+      await editMessageText(
+        chatId,
+        messageId,
+        buildWelcomeText(user),
+        buildCategoryKeyboard(user.categories, user.paused)
+      );
+      await answerCallbackQuery(callbackId);
+    } else if (data.startsWith('set:discount:')) {
+      const value = Number.parseInt(data.slice('set:discount:'.length), 10);
+      if ((ALLOWED_DISCOUNTS as readonly number[]).includes(value)) {
+        const user = await updateUserSettings(chatId, { minDiscount: value });
+        await editMessageText(
+          chatId,
+          messageId,
+          formatSettingsText(user),
+          buildSettingsKeyboard(user)
+        );
+        await answerCallbackQuery(callbackId, `Descuento mínimo: ≥ ${value}%`);
+      }
+    } else if (data === 'set:historic:toggle') {
+      const current = await ensureUser(chatId);
+      const user = await updateUserSettings(chatId, {
+        onlyHistoric: !current.onlyHistoric,
+      });
+      await editMessageText(
+        chatId,
+        messageId,
+        formatSettingsText(user),
+        buildSettingsKeyboard(user)
+      );
+      await answerCallbackQuery(
+        callbackId,
+        user.onlyHistoric
+          ? 'Modo solo histórico activado'
+          : 'Modo todos los chollos activado'
+      );
+    } else if (data.startsWith('set:maxprice:')) {
+      const raw = data.slice('set:maxprice:'.length);
+      const nextPrice = raw === 'none' ? null : Number.parseInt(raw, 10);
+      if (
+        (ALLOWED_MAX_PRICES as readonly (number | null)[]).includes(nextPrice)
+      ) {
+        const user = await updateUserSettings(chatId, { maxPrice: nextPrice });
+        await editMessageText(
+          chatId,
+          messageId,
+          formatSettingsText(user),
+          buildSettingsKeyboard(user)
+        );
+        await answerCallbackQuery(
+          callbackId,
+          nextPrice === null ? 'Precio: Sin límite' : `Precio máximo: ≤ ${nextPrice}€`
+        );
+      }
+    } else if (data.startsWith('delalert:')) {
+      const keyword = data.slice('delalert:'.length);
+      const user = await removeUserAlert(chatId, keyword);
+      await editMessageText(
+        chatId,
+        messageId,
+        formatAlertsText(user),
+        buildAlertsKeyboard(user)
+      );
+      await answerCallbackQuery(callbackId, `Alerta borrada: ${keyword}`);
+    }
+  }
+}
