@@ -9,6 +9,49 @@ export function normalizeSearchText(text: string): string {
     .trim();
 }
 
+/**
+ * Parsea entradas naturales de alerta separando marca/producto y precio máximo opcional,
+ * sin confundir números del modelo (ej. "FC 27", "iPhone 16", "AirPods Max").
+ *
+ * Ejemplos válidos:
+ * - "FC 27" -> { keyword: "FC 27", maxPrice: null }
+ * - "FC 27 a 40 euros" -> { keyword: "FC 27", maxPrice: 40 }
+ * - "nike 60€" -> { keyword: "nike", maxPrice: 60 }
+ * - "monitor menos de 200" -> { keyword: "monitor", maxPrice: 200 }
+ * - "AirPods Max 450€" -> { keyword: "AirPods Max", maxPrice: 450 }
+ */
+export function parseAlertInput(rawArgs: string): {
+  keyword: string;
+  maxPrice: number | null;
+} {
+  const input = rawArgs.trim();
+
+  // 1) Preposición explícita de precio al final: "a 40 euros", "por 40€", "menos de 60", "<= 200", "hasta 50 eur"
+  const prepMatch = input.match(
+    /^(.*?)\s+(?:a|por|hasta|menos\s+de|por\s+debajo\s+de|<=|<)\s*(\d+(?:[.,]\d{1,2})?)\s*(?:€|euros?|eur)?$/i
+  );
+  if (prepMatch && prepMatch[1].trim().length >= 2) {
+    const parsed = Number.parseFloat(prepMatch[2].replace(',', '.'));
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return { keyword: prepMatch[1].trim(), maxPrice: parsed };
+    }
+  }
+
+  // 2) Número con símbolo/moneda explícita al final: "nike 60€", "AirPods Max 450 euros"
+  const currencyMatch = input.match(
+    /^(.*?)\s+(\d+(?:[.,]\d{1,2})?)\s*(?:€|euros?|eur)$/i
+  );
+  if (currencyMatch && currencyMatch[1].trim().length >= 2) {
+    const parsed = Number.parseFloat(currencyMatch[2].replace(',', '.'));
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return { keyword: currencyMatch[1].trim(), maxPrice: parsed };
+    }
+  }
+
+  // 3) Si no lleva indicador de precio, conservamos todo como nombre del producto (ej. "FC 27", "iPhone 16")
+  return { keyword: input, maxPrice: null };
+}
+
 export function matchesUserFilters(
   deal: DealMessageData,
   user: Pick<UserDoc, 'minDiscount' | 'onlyHistoric' | 'maxPrice'>

@@ -6,7 +6,11 @@ import {
   parsePriceInfo,
 } from '../src/services/amazon.js';
 import { classifySpanishDealCategory } from '../src/services/categoryClassifier.js';
-import { findMatchingAlert, matchesUserFilters } from '../src/services/dealFilter.js';
+import {
+  findMatchingAlert,
+  matchesUserFilters,
+  parseAlertInput,
+} from '../src/services/dealFilter.js';
 import {
   extractDirectStoreUrl,
   isEditorialOrNewsTitle,
@@ -235,5 +239,29 @@ describe('user deal filters', () => {
 
     expect(isEditorialOrNewsTitle('Los 5 mejores móviles de 2026')).toBe(true);
     expect(isEditorialOrNewsTitle('Monitor Samsung OLED 27" a mínimo')).toBe(false);
+  });
+
+  it('parsea alertas con números en el modelo y precios en lenguaje natural', () => {
+    expect(parseAlertInput('FC 27')).toEqual({ keyword: 'FC 27', maxPrice: null });
+    expect(parseAlertInput('iPhone 16')).toEqual({
+      keyword: 'iPhone 16',
+      maxPrice: null,
+    });
+    expect(parseAlertInput('FC 27 a 40 euros')).toEqual({
+      keyword: 'FC 27',
+      maxPrice: 40,
+    });
+    expect(parseAlertInput('nike 60€')).toEqual({
+      keyword: 'nike',
+      maxPrice: 60,
+    });
+    expect(parseAlertInput('AirPods Max 450€')).toEqual({
+      keyword: 'AirPods Max',
+      maxPrice: 450,
+    });
+    expect(parseAlertInput('monitor menos de 200')).toEqual({
+      keyword: 'monitor',
+      maxPrice: 200,
+    });
   });
 });

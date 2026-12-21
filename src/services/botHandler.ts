@@ -3,7 +3,11 @@ import {
   FEED_SOURCES,
   isValidCategory,
 } from '../config/categories.js';
-import { findMatchingAlert, matchesUserFilters } from './dealFilter.js';
+import {
+  findMatchingAlert,
+  matchesUserFilters,
+  parseAlertInput,
+} from './dealFilter.js';
 import { fetchDealsFromSource } from './rssFetcher.js';
 import {
   answerCallbackQuery,
@@ -47,27 +51,6 @@ function buildWelcomeText(user: UserDoc): string {
   ].join('\n');
 }
 
-function parseAlertInput(rawArgs: string): {
-  keyword: string;
-  maxPrice: number | null;
-} {
-  const parts = rawArgs.trim().split(/\s+/);
-  let maxPrice: number | null = null;
-  if (
-    parts.length >= 2 &&
-    /^\d+(?:[.,]\d{1,2})?€?$/.test(parts[parts.length - 1])
-  ) {
-    const parsed = Number.parseFloat(
-      parts[parts.length - 1].replace('€', '').replace(',', '.')
-    );
-    if (Number.isFinite(parsed) && parsed > 0) {
-      maxPrice = parsed;
-      parts.pop();
-    }
-  }
-  return { keyword: parts.join(' ').trim(), maxPrice };
-}
-
 async function saveAlertAndReply(
   chatId: number,
   rawArgs: string
@@ -76,7 +59,7 @@ async function saveAlertAndReply(
   if (keyword.length < 2) {
     await sendMessage(
       chatId,
-      '⚠️ Escribe una marca o palabra clave de al menos 2 letras (ej. <code>airpods</code> o <code>nike 60</code>).'
+      '⚠️ Escribe una marca o palabra clave de al menos 2 letras (ej. <code>airpods</code>, <code>FC 27 a 40 euros</code> o <code>nike 60€</code>).'
     );
     return;
   }
@@ -149,8 +132,8 @@ export async function handleTelegramUpdate(
             '',
             'Ejemplos:',
             '• <code>airpods</code>',
-            '• <code>nike 60</code> <i>(solo si cuesta ≤ 60€)</i>',
-            '• <code>north face</code>',
+            '• <code>FC 27 a 40 euros</code> <i>(con precio máximo)</i>',
+            '• <code>nike 60€</code>',
           ].join('\n')
         );
         return;
