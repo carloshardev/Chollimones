@@ -5,11 +5,11 @@ export interface PriceInfo {
 }
 
 const ASIN_PATTERNS = [
-  /\/dp\/([A-Z0-9]{10})(?:[/?#]|$)/i,
-  /\/gp\/product\/([A-Z0-9]{10})(?:[/?#]|$)/i,
-  /\/gp\/aw\/d\/([A-Z0-9]{10})(?:[/?#]|$)/i,
-  /\/product\/([A-Z0-9]{10})(?:[/?#]|$)/i,
-  /[?&]asin=([A-Z0-9]{10})(?:&|$)/i,
+  /\/dp\/([A-Z0-9]{10})(?:[/?#"'\s]|$)/i,
+  /\/gp\/product\/([A-Z0-9]{10})(?:[/?#"'\s]|$)/i,
+  /\/gp\/aw\/d\/([A-Z0-9]{10})(?:[/?#"'\s]|$)/i,
+  /\/product\/([A-Z0-9]{10})(?:[/?#"'\s]|$)/i,
+  /[?&]asin=([A-Z0-9]{10})(?:[&#"'\s]|$)/i,
 ];
 
 /**
@@ -98,6 +98,11 @@ const SHIPPING_BEFORE_RE =
   /(?:env[ií]o|gastos\s+de\s+env[ií]o|portes|suscripci[oó]n|cuota|desde\s+solo)\s*(?:de|por|:)?\s*$/i;
 const MONTHLY_AFTER_RE = /^\s*(?:\/\s*mes|al\s+mes|mensual(?:es)?|€\/mes)\b/i;
 
+const SAVINGS_AFTER_RE = /^\s*(?:de\s+ahorro|menos\b)/i;
+const SAVINGS_BEFORE_RE = /(?:ahorr[ao]s?|ahorro\s+de|descuento\s+de)\s*$/i;
+const EXPLICIT_SAVINGS_RE =
+  /(?:con\s+)?€?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|euros?\b|eur\b)\s+de\s+ahorro|(?:ahorr[ao]s?|ahorro\s+de)\s+€?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|euros?\b|eur\b)/i;
+
 const EXPLICIT_OLD_PRICE_RE =
   /(?:antes|pvp|precio\s+(?:oficial|habitual|recomendado|anterior)|en\s+lugar\s+de|frente\s+a(?:\s+los)?|bajando\s+de|desde\s+los)\s*(?:de\s*)?€?\s*(\d{1,5}(?:[.,]\d{1,3})?)\s*(?:€|euros?\b|eur\b)?/i;
 
@@ -110,9 +115,14 @@ function extractEuroPrices(text: string): number[] {
 
     const index = match.index ?? 0;
     const before = text.slice(Math.max(0, index - 35), index);
-    const after = text.slice(index + match[0].length, index + match[0].length + 20);
+    const after = text.slice(index + match[0].length, index + match[0].length + 25);
 
-    if (SHIPPING_BEFORE_RE.test(before) || MONTHLY_AFTER_RE.test(after)) {
+    if (
+      SHIPPING_BEFORE_RE.test(before) ||
+      MONTHLY_AFTER_RE.test(after) ||
+      SAVINGS_AFTER_RE.test(after) ||
+      SAVINGS_BEFORE_RE.test(before)
+    ) {
       continue;
     }
 
@@ -143,7 +153,7 @@ export function parsePriceInfo(titleOrText: string, bodyText?: string): PriceInf
   }
 
   const discountMatch = (bodyText ? `${titleOrText} ${bodyText.slice(0, 350)}` : titleOrText).match(
-    /(?:down\s+|-)(\d{1,2}(?:[.,]\d+)?)%|(\d{1,2}(?:[.,]\d+)?)%\s*(?:off|descuento)/i
+    /(?:down\s+|-)(\d{1,2}(?:[.,]\d+)?)%|(\d{1,2}(?:[.,]\d+)?)%\s*(?:off|descuento|menos\b|de\s+(?:descuento|rebaja|ahorro))/i
   );
   let discountPercent = discountMatch
     ? Math.round(
@@ -194,6 +204,22 @@ export function parsePriceInfo(titleOrText: string, bodyText?: string): PriceInf
       oldPrice = max;
     } else {
       currentPrice = bodyPrices[0];
+    }
+  }
+
+  if (currentPrice !== null && oldPrice === null) {
+    const savingsMatch = (
+      bodyText ? `${titleOrText} ${bodySnippet}` : titleOrText
+    ).match(EXPLICIT_SAVINGS_RE);
+    const rawSavings = savingsMatch?.[1] || savingsMatch?.[2];
+    if (rawSavings) {
+      const savings = parseEuroAmount(rawSavings);
+      if (savings !== null && savings > 0) {
+        const candidateOld = Number((currentPrice + savings).toFixed(2));
+        if (currentPrice / candidateOld >= 0.15) {
+          oldPrice = candidateOld;
+        }
+      }
     }
   }
 

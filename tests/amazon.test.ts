@@ -99,6 +99,25 @@ describe('amazon service', () => {
     const body = 'También puedes ver ofertas de PS5 y Nintendo Switch en nuestra web.';
     expect(classifySpanishDealCategory(title, [], body)).toBe('tech');
   });
+
+  it('interpreta ahorro en euros, descuentos tipo "40% menos" y ?asin= dentro de HTML', () => {
+    const savingsInfo = parsePriceInfo(
+      'Las 50 cápsulas L\'OR Espresso están en Amazon a 21,40€, con 9,18€ de ahorro'
+    );
+    expect(savingsInfo.currentPrice).toBe(21.4);
+    expect(savingsInfo.oldPrice).toBe(30.58);
+    expect(savingsInfo.discountPercent).toBe(30);
+
+    const lessInfo = parsePriceInfo(
+      'Pack de 4 sillas de comedor a 88,49€ en Amazon, un 40% menos'
+    );
+    expect(lessInfo.currentPrice).toBe(88.49);
+    expect(lessInfo.discountPercent).toBe(40);
+
+    expect(
+      extractAsin('<a href="https://www.ofertitas.es/tienda/?asin=B09MWQDW3R" class="x">')
+    ).toBe('B09MWQDW3R');
+  });
 });
 
 describe('telegram formatting', () => {

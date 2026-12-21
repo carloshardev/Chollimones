@@ -125,7 +125,7 @@ export async function runDealsCheck(
     });
     fetchedBySource.push({ source, deals });
     if (i < amazonSources.length - 1) {
-      await sleep(1000);
+      await sleep(2500);
     }
   }
 

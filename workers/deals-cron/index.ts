@@ -55,7 +55,7 @@ async function runFastDealsCheck(env: WorkerEnv): Promise<{
         knownCache: dealsCache,
         dedupDays,
         maxItems: 8,
-        maxRedirectResolves: 2,
+        maxRedirectResolves: 4,
       }),
     }))
   );

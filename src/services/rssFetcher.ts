@@ -104,7 +104,14 @@ function toArray<T>(value: T | T[] | undefined): T[] {
 }
 
 function stripHtml(html: string): string {
-  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#0*39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function getItemLink(item: RawRssItem): string {
@@ -117,6 +124,87 @@ function getItemLink(item: RawRssItem): string {
 
 function shortHash(value: string): string {
   return stableShortHash(value);
+}
+
+/**
+ * Extrae la URL destino real si viene envuelta en un redirect de afiliado (ej. digidip, awin).
+ */
+function unwrapRedirectTarget(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    for (const key of ['url', 'u', 'ued', 'dest', 'target']) {
+      const inner = parsed.searchParams.get(key);
+      if (inner && /^https?:\/\//i.test(inner)) {
+        return inner;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return rawUrl;
+}
+
+/**
+ * Para feeds españoles cuyo RSS solo trae texto sin enlace directo a tienda
+ * (Blogdechollos y Ofertitas), obtiene el ASIN de Amazon o la URL directa de la tienda
+ * con una única petición ligera.
+ */
+async function resolveStoreFromBlogItem(
+  itemLink: string
+): Promise<{ asin: string | null; directStore: { url: string; storeName: string } | null }> {
+  if (!itemLink) return { asin: null, directStore: null };
+
+  // 1) Blogdechollos: https://www.blogdechollos.com/ofertas/...-2126220/ -> /salir/2126220/ (302 sin descargar HTML)
+  const bdcMatch = itemLink.match(/blogdechollos\.com\/.*?-(\d{5,9})\/?(?:[?#]|$)/i);
+  if (bdcMatch?.[1]) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`https://www.blogdechollos.com/salir/${bdcMatch[1]}/`, {
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        },
+      });
+      const location = res.headers.get('location');
+      if (location) {
+        const target = unwrapRedirectTarget(location);
+        const asin = extractAsin(target);
+        if (asin) return { asin, directStore: null };
+        const directStore = extractDirectStoreUrl(target);
+        if (directStore) return { asin: null, directStore };
+      }
+    } catch {
+      // ignore timeout/network error
+    } finally {
+      clearTimeout(timer);
+    }
+    return { asin: null, directStore: null };
+  }
+
+  // 2) Ofertitas: el primer bloque tras <h1> contiene ?asin=B0... o enlace directo a tienda
+  if (/ofertitas\.es\//i.test(itemLink)) {
+    const html = await fetchTextWithTimeout(itemLink, 6000, false);
+    if (!html) return { asin: null, directStore: null };
+
+    const h1Index = html.search(/<h1\b/i);
+    const mainSlice =
+      h1Index >= 0 ? html.slice(h1Index, h1Index + 8000) : html.slice(0, 12000);
+
+    const asinFromSlice = extractAsin(mainSlice);
+    if (asinFromSlice) {
+      return { asin: asinFromSlice, directStore: null };
+    }
+
+    const directStore = extractDirectStoreUrl(mainSlice);
+    if (directStore) {
+      return { asin: null, directStore };
+    }
+  }
+
+  return { asin: null, directStore: null };
 }
 
 async function fetchTextWithTimeout(
@@ -395,6 +483,25 @@ async function fetchRss(
     // Exigimos enlace directo a tienda final (Amazon o tienda conocida) y descartamos noticias/blogs.
     if (isEditorialOrNewsTitle(rawTitle)) continue;
 
+    const rssCats = toArray(item.category)
+      .map((c) => (typeof c === 'string' ? c : c?.['#text'] ?? ''))
+      .filter(Boolean);
+
+    const detectedCategory: CategoryId | null =
+      source.category === 'auto'
+        ? classifySpanishDealCategory(rawTitle, rssCats, plainBody)
+        : source.category;
+
+    if (!detectedCategory) continue;
+
+    // Si tiene % explícito pero está por debajo del mínimo base, lo saltamos antes de hacer llamadas extra
+    if (
+      priceInfo.discountPercent !== null &&
+      priceInfo.discountPercent < minDiscountPercent
+    ) {
+      continue;
+    }
+
     // Si hay enlaces acortados de Amazon en multitienda, los resolvemos (con límite) para sacar el ASIN
     if (!asin && amazonCandidates.length > 0 && redirectResolvesUsed < maxRedirectResolves) {
       for (const candidate of amazonCandidates.slice(0, 2)) {
@@ -409,28 +516,19 @@ async function fetchRss(
       }
     }
 
-    const directStore = asin ? null : extractDirectStoreUrl(rawBody);
-    if (!asin && !directStore) {
-      // Sin enlace directo a tienda final -> descartamos para no mandar a noticias/blogs
-      continue;
+    let directStore = asin ? null : extractDirectStoreUrl(rawBody);
+
+    // Blogdechollos y Ofertitas no incluyen el enlace de tienda dentro del XML del RSS:
+    // lo resolvemos con 1 sola petición ligera solo para chollos nuevos que pasan categoría y %
+    if (!asin && !directStore && itemLink && redirectResolvesUsed < maxRedirectResolves) {
+      redirectResolvesUsed++;
+      const resolvedBlog = await resolveStoreFromBlogItem(itemLink);
+      asin = resolvedBlog.asin;
+      directStore = resolvedBlog.directStore;
     }
 
-    const rssCats = toArray(item.category)
-      .map((c) => (typeof c === 'string' ? c : c?.['#text'] ?? ''))
-      .filter(Boolean);
-
-    const detectedCategory: CategoryId | null =
-      source.category === 'auto'
-        ? classifySpanishDealCategory(rawTitle, rssCats, plainBody)
-        : source.category;
-
-    if (!detectedCategory) continue;
-
-    // Si tiene % explícito pero está por debajo del mínimo base, lo saltamos
-    if (
-      priceInfo.discountPercent !== null &&
-      priceInfo.discountPercent < minDiscountPercent
-    ) {
+    if (!asin && !directStore) {
+      // Sin enlace directo a tienda final -> descartamos para no mandar a noticias/blogs
       continue;
     }
 
