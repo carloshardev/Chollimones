@@ -1,0 +1,50 @@
+name: Deploy Cloudflare Worker
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Deploy Worker to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --yes wrangler@4 deploy --config workers/deals-cron/wrangler.toml
+
+      - name: Sync Worker Secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          AMAZON_AFFILIATE_TAG: ${{ secrets.AMAZON_AFFILIATE_TAG }}
+          TELEGRAM_PUBLIC_CHANNEL_ID: ${{ secrets.TELEGRAM_PUBLIC_CHANNEL_ID }}
+        run: |
+          TMP_FILE="$(mktemp)"
+          trap 'rm -f "$TMP_FILE"' EXIT
+          node -e '
+            const fs = require("node:fs");
+            const secrets = {};
+            for (const k of [
+              "TELEGRAM_BOT_TOKEN",
+              "FIREBASE_SERVICE_ACCOUNT_JSON",
+              "AMAZON_AFFILIATE_TAG",
+              "TELEGRAM_PUBLIC_CHANNEL_ID"
+            ]) {
+              if (process.env[k]) secrets[k] = process.env[k];
+            }
+            fs.writeFileSync(process.argv[1], JSON.stringify(secrets), { mode: 0o600 });
+          ' "$TMP_FILE"
+          npx --yes wrangler@4 secret bulk "$TMP_FILE" --config workers/deals-cron/wrangler.toml
