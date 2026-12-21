@@ -153,7 +153,9 @@ export async function handleTelegramUpdate(
       const matchingSources =
         user.alerts.length > 0
           ? FEED_SOURCES
-          : FEED_SOURCES.filter((s) => user.categories.includes(s.category));
+          : FEED_SOURCES.filter(
+              (s) => s.category === 'auto' || user.categories.includes(s.category)
+            );
 
       const sentIds = new Set<string>();
       let count = 0;

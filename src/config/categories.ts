@@ -5,8 +5,7 @@ export type CategoryId =
   | 'gratis'
   | 'hogar'
   | 'deporte'
-  | 'bricolaje'
-  | 'multitienda';
+  | 'bricolaje';
 
 export type FeedSourceType =
   | 'amazon_rss'
@@ -17,7 +16,8 @@ export type FeedSourceType =
 export interface FeedSource {
   name: string;
   url: string;
-  category: CategoryId;
+  /** 'auto' clasifica cada chollo automáticamente en la categoría temática correspondiente. */
+  category: CategoryId | 'auto';
   type: FeedSourceType;
   /** Si es true, la fuente compara contra histórico de precios o son juegos 100% gratis. */
   isPriceDropSource?: boolean;
@@ -73,12 +73,6 @@ export const CATEGORIES: Record<CategoryId, CategoryConfig> = {
     emoji: '🛠️',
     hashtag: '#Bricolaje',
   },
-  multitienda: {
-    id: 'multitienda',
-    label: 'Multitienda ES',
-    emoji: '🛍️',
-    hashtag: '#Multitienda',
-  },
 };
 
 export const CATEGORY_LIST: CategoryConfig[] = Object.values(CATEGORIES);
@@ -90,7 +84,7 @@ export const DEFAULT_USER_CATEGORIES: CategoryId[] = ['tech', 'ropa', 'gratis'];
  * - Amazon ES por histórico (CamelCamelCamel)
  * - PC Gaming (Steam, GOG, Humble, Fanatical, Epic vía CheapShark)
  * - Juegos 100% Gratis (Epic, Steam, GOG, Prime vía GamerPower)
- * - Multitienda España (Blogdechollos, Ofertitas, Compradicción)
+ * - Multitienda España siempre activo y autoclasificado (Blogdechollos, Ofertitas, Compradicción)
  */
 export const FEED_SOURCES: FeedSource[] = [
   // --- AMAZON ES (HISTÓRICO) ---
@@ -159,25 +153,25 @@ export const FEED_SOURCES: FeedSource[] = [
     type: 'gamerpower',
     isPriceDropSource: true,
   },
-  // --- MULTITIENDA ESPAÑA (PCCOMPONENTES, MEDIAMARKT, NIKE, AMAZON, ETC.) ---
+  // --- MULTITIENDA ESPAÑA (SIEMPRE ACTIVO, AUTOCLASIFICADO POR CATEGORÍA) ---
   {
     name: 'Blogdechollos',
     url: 'https://www.blogdechollos.com/feed/',
-    category: 'multitienda',
+    category: 'auto',
     type: 'multistore_rss',
     isPriceDropSource: false,
   },
   {
     name: 'Ofertitas',
     url: 'https://www.ofertitas.es/feed/',
-    category: 'multitienda',
+    category: 'auto',
     type: 'multistore_rss',
     isPriceDropSource: false,
   },
   {
     name: 'Compradicción',
     url: 'https://www.compradiccion.com/index.xml',
-    category: 'multitienda',
+    category: 'auto',
     type: 'multistore_rss',
     isPriceDropSource: false,
   },

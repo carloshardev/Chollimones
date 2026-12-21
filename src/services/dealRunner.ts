@@ -30,8 +30,11 @@ export async function runDealsCheck(): Promise<number> {
   for (const source of FEED_SOURCES) {
     const hasInterestedUsers =
       Boolean(publicChannelId) ||
+      source.category === 'auto' ||
       activeUsers.some(
-        (u) => u.categories.includes(source.category) || u.alerts.length > 0
+        (u) =>
+          (source.category !== 'auto' && u.categories.includes(source.category)) ||
+          u.alerts.length > 0
       );
 
     if (!hasInterestedUsers) {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { XMLParser } from 'fast-xml-parser';
-import type { FeedSource } from '../config/categories.js';
+import type { CategoryId, FeedSource } from '../config/categories.js';
 import {
   buildAffiliateUrl,
   cleanDealTitle,
@@ -10,6 +10,7 @@ import {
   parsePriceInfo,
   resolveFinalUrl,
 } from './amazon.js';
+import { classifySpanishDealCategory } from './categoryClassifier.js';
 import type { DealMessageData } from './telegram.js';
 
 interface RawRssItem {
@@ -18,6 +19,10 @@ interface RawRssItem {
   description?: string;
   summary?: string;
   'content:encoded'?: string;
+  category?:
+    | string
+    | { '#text'?: string }
+    | Array<string | { '#text'?: string }>;
 }
 
 interface CheapSharkDeal {
@@ -158,10 +163,13 @@ async function fetchCheapShark(
     const oldPrice = Number.parseFloat(item.normalPrice);
     const storeName = CHEAPSHARK_STORES[item.storeID] ?? 'PC Digital';
 
+    const resolvedCategory: CategoryId =
+      source.category === 'auto' ? 'gaming' : source.category;
+
     deals.push({
       id: `cs:${shortHash(item.dealID)}`,
       title: item.title,
-      category: source.category,
+      category: resolvedCategory,
       storeName,
       url: `https://www.cheapshark.com/redirect?dealID=${encodeURIComponent(item.dealID)}`,
       currentPrice: Number.isFinite(currentPrice) ? currentPrice : null,
@@ -192,10 +200,13 @@ async function fetchGamerPower(source: FeedSource): Promise<DealMessageData[]> {
     const oldPrice = worthMatch ? Number.parseFloat(worthMatch[1].replace(',', '.')) : null;
     const storeName = item.platforms?.split(',')[0]?.trim() || 'PC / Consola';
 
+    const resolvedCategory: CategoryId =
+      source.category === 'auto' ? 'gratis' : source.category;
+
     return {
       id: `gp:${item.id}`,
       title: item.title,
-      category: source.category,
+      category: resolvedCategory,
       storeName,
       url: item.open_giveaway_url,
       currentPrice: 0,
@@ -267,7 +278,7 @@ async function fetchRss(
 
     // Para fuentes exclusivas de Amazon, exigimos ASIN y % >= minDiscountPercent
     if (source.type === 'amazon_rss') {
-      if (!asin) continue;
+      if (!asin || source.category === 'auto') continue;
       if (
         priceInfo.discountPercent === null ||
         priceInfo.discountPercent < minDiscountPercent
@@ -298,6 +309,17 @@ async function fetchRss(
     // Para fuentes multitienda (Blogdechollos, Ofertitas, Compradicción):
     if (!itemLink) continue;
 
+    const rssCats = toArray(item.category)
+      .map((c) => (typeof c === 'string' ? c : c?.['#text'] ?? ''))
+      .filter(Boolean);
+
+    const detectedCategory: CategoryId | null =
+      source.category === 'auto'
+        ? classifySpanishDealCategory(plainText, rssCats)
+        : source.category;
+
+    if (!detectedCategory) continue;
+
     // Si tiene % explícito pero está por debajo del mínimo base, lo saltamos
     if (
       priceInfo.discountPercent !== null &&
@@ -318,7 +340,7 @@ async function fetchRss(
       id: dealId,
       ...(asin ? { asin } : {}),
       title: cleanDealTitle(rawTitle) || rawTitle,
-      category: source.category,
+      category: detectedCategory,
       storeName,
       url: asin ? buildAffiliateUrl(asin, affiliateTag) : itemLink,
       currentPrice: priceInfo.currentPrice,

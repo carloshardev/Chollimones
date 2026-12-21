@@ -5,6 +5,7 @@ import {
   extractAsin,
   parsePriceInfo,
 } from '../src/services/amazon.js';
+import { classifySpanishDealCategory } from '../src/services/categoryClassifier.js';
 import { findMatchingAlert, matchesUserFilters } from '../src/services/dealFilter.js';
 import { formatDealMessage } from '../src/services/telegram.js';
 
@@ -180,5 +181,20 @@ describe('user deal filters', () => {
     expect(
       findMatchingAlert(deal, [{ keyword: 'sony', maxPrice: 220 }])
     ).toEqual({ keyword: 'sony', maxPrice: 220 });
+  });
+
+  it('autoclasifica ofertas multitienda en su categoría temática', () => {
+    expect(
+      classifySpanishDealCategory('Zapatillas Nike Air Max en oferta en Zalando')
+    ).toBe('ropa');
+    expect(
+      classifySpanishDealCategory('Monitor Samsung OLED 27" en PcComponentes')
+    ).toBe('tech');
+    expect(
+      classifySpanishDealCategory('Freidora de aire Cosori 5.5L en MediaMarkt')
+    ).toBe('hogar');
+    expect(
+      classifySpanishDealCategory('Taladro percutor Bosch en Leroy Merlin')
+    ).toBe('bricolaje');
   });
 });

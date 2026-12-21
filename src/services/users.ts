@@ -19,7 +19,7 @@ export const ALLOWED_MAX_PRICES = [null, 30, 100, 300] as const;
 export const MAX_ALERTS_PER_USER = 10;
 
 export const DEFAULT_MIN_DISCOUNT = 40;
-export const DEFAULT_ONLY_HISTORIC = true;
+export const DEFAULT_ONLY_HISTORIC = false;
 export const DEFAULT_MAX_PRICE: number | null = null;
 
 export interface UserDoc {
