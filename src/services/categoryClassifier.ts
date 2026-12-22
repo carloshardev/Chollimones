@@ -315,10 +315,48 @@ const CATEGORY_KEYWORDS: Array<{ category: CategoryId; keywords: string[] }> = [
   },
 ];
 
+const IGNORED_GROCERY_RE =
+  /(?:^|[^a-z0-9])(supermercado|alimentacion|turron(?:es)?|chocolate(?:s)?|galletas?|cervezas?|vinos?|embutidos?|jamon(?:es)?|aceite de oliva|refrescos?)(?:$|[^a-z0-9])/i;
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Construye una expresión regular con límites de palabra para evitar falsos positivos
+ * por subcadenas (ej. "tabletas" de turrón != "tablet", "armario" != "mario",
+ * "cebolla" != "olla", "europa" != "ropa", "comoda" != "moda").
+ * Permite plurales habituales en español (-s / -es) salvo cuando la palabra clave
+ * acaba en espacio/guion o ya termina en 's' o es "tablet" (donde "tableta" != "tablet").
+ */
+const COMPILED_CATEGORY_PATTERNS: Array<{
+  category: CategoryId;
+  patterns: RegExp[];
+}> = CATEGORY_KEYWORDS.map((group) => ({
+  category: group.category,
+  patterns: group.keywords.map((rawKw) => {
+    const kw = rawKw.trim();
+    const escaped = escapeRegex(kw);
+    if (kw.endsWith('-')) {
+      return new RegExp(`(?:^|[^a-z0-9])${escaped}`);
+    }
+    const exactOnly =
+      kw === 'tablet' ||
+      kw === 'mario' ||
+      kw === 'moda' ||
+      kw === 'ropa' ||
+      kw === 'poco' ||
+      kw === 'polo' ||
+      kw.endsWith('s');
+    const suffix = kw === 'tablet' ? 's?' : exactOnly ? '' : '(?:es|s)?';
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}${suffix}(?:$|[^a-z0-9])`);
+  }),
+}));
+
 function matchCategoryInText(normalizedText: string): CategoryId | null {
-  for (const group of CATEGORY_KEYWORDS) {
-    for (const kw of group.keywords) {
-      if (normalizedText.includes(kw)) {
+  for (const group of COMPILED_CATEGORY_PATTERNS) {
+    for (const pattern of group.patterns) {
+      if (pattern.test(normalizedText)) {
         return group.category;
       }
     }
@@ -329,20 +367,25 @@ function matchCategoryInText(normalizedText: string): CategoryId | null {
 /**
  * Clasifica automáticamente una oferta multitienda (o sub-clasifica una de Amazon)
  * priorizando el título del producto antes que las categorías RSS o el cuerpo del artículo,
- * para evitar que menciones secundarias o enlaces relacionados secuestren la categoría.
+ * y descartando productos de supermercado/alimentación.
  */
 export function classifySpanishDealCategory(
   title: string,
   rssCategories: string[] = [],
   bodyText = ''
 ): CategoryId | null {
-  const fromTitle = matchCategoryInText(normalizeSearchText(title));
+  const normTitle = normalizeSearchText(title);
+  const normRss = normalizeSearchText(rssCategories.join(' '));
+
+  if (IGNORED_GROCERY_RE.test(normTitle) || IGNORED_GROCERY_RE.test(normRss)) {
+    return null;
+  }
+
+  const fromTitle = matchCategoryInText(normTitle);
   if (fromTitle) return fromTitle;
 
-  if (rssCategories.length > 0) {
-    const fromRss = matchCategoryInText(
-      normalizeSearchText(rssCategories.join(' '))
-    );
+  if (normRss) {
+    const fromRss = matchCategoryInText(normRss);
     if (fromRss) return fromRss;
   }
 

@@ -264,6 +264,22 @@ describe('user deal filters', () => {
     expect(
       classifySpanishDealCategory('Arrancador de coche portátil 2000A')
     ).toBe('motor');
+    // Falsos positivos por subcadena y alimentación
+    expect(
+      classifySpanishDealCategory('x3 Tabletas de turrón Suchard de 230 g por sólo 4,99€')
+    ).toBeNull();
+    expect(
+      classifySpanishDealCategory('Armario ropero de 3 puertas en oferta')
+    ).toBeNull();
+    expect(
+      classifySpanishDealCategory('Tablet Lenovo Tab M11 128GB')
+    ).toBe('tech');
+    expect(
+      matchesUserFilters(
+        { ...sampleDeal, discountPercent: null, isPriceDropSource: false },
+        { minDiscount: 20, onlyHistoric: false, maxPrice: null }
+      )
+    ).toBe(false);
   });
 
   it('extrae enlaces directos de tienda y descarta noticias o blogs', () => {

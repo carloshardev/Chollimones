@@ -65,12 +65,7 @@ export function matchesUserFilters(
     return false;
   }
 
-  if (deal.discountPercent !== null) {
-    if (deal.discountPercent < user.minDiscount) {
-      return false;
-    }
-  } else if (user.onlyHistoric) {
-    // En modo estricto de histórico exigimos % conocido
+  if (deal.discountPercent === null || deal.discountPercent < user.minDiscount) {
     return false;
   }
 
