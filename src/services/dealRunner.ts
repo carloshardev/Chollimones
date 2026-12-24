@@ -1,6 +1,6 @@
 import { FEED_SOURCES, type FeedSource } from '../config/categories.js';
-import type { KeywordAlert, UserDoc } from '../config/userTypes.js';
-import { findMatchingAlert, matchesUserFilters } from './dealFilter.js';
+import type { UserDoc } from '../config/userTypes.js';
+import { findRecipients } from './dealFilter.js';
 import {
   getAllDedupIds,
   shouldSendDealWithAllKeys,
@@ -19,6 +19,9 @@ import {
 } from './telegram.js';
 import { getAllActiveUsers } from './users.js';
 
+/** Pausa entre feeds de CamelCamelCamel: con 2,5 s los últimos recibían HTTP 429. */
+const AMAZON_PAUSE_MS = 10_000;
+
 export type SourceGroup = 'all' | 'fast' | 'amazon';
 
 function sleep(ms: number): Promise<void> {
@@ -33,6 +36,12 @@ export function selectSourcesByGroup(group: SourceGroup): FeedSource[] {
     return FEED_SOURCES.filter((s) => s.type === 'amazon_rss');
   }
   return FEED_SOURCES;
+}
+
+export function rotateSources(sources: FeedSource[], offset: number): FeedSource[] {
+  if (sources.length === 0) return [];
+  const start = offset % sources.length;
+  return [...sources.slice(start), ...sources.slice(0, start)];
 }
 
 function hasInterestedUsersForSource(
@@ -74,7 +83,7 @@ export async function runDealsCheck(
   }
 
   // 1 sola lectura de Firestore para todo el historial de chollos enviados
-  const dealsCache = await loadDealsCache();
+  let dealsCache = await loadDealsCache();
   const targetSources = selectSourcesByGroup(sourceGroup).filter((source) =>
     hasInterestedUsersForSource(source, activeUsers, publicChannelId)
   );
@@ -87,8 +96,19 @@ export async function runDealsCheck(
     `[Worker] Buscando chollos (${sourceGroup}: ${targetSources.length} fuentes) para ${activeUsers.length} usuarios activos...`
   );
 
+  const isForChannel = (deal: DealMessageData): boolean =>
+    Boolean(publicChannelId) &&
+    deal.discountPercent !== null &&
+    deal.discountPercent >= channelMinDiscount;
+  const isWanted = (deal: DealMessageData): boolean =>
+    isForChannel(deal) || findRecipients(deal, activeUsers).length > 0;
+
   const fastSources = targetSources.filter((s) => s.type !== 'amazon_rss');
-  const amazonSources = targetSources.filter((s) => s.type === 'amazon_rss');
+  // Cada hora empieza por un feed distinto, para que un bloqueo no afecte siempre a los mismos
+  const amazonSources = rotateSources(
+    targetSources.filter((s) => s.type === 'amazon_rss'),
+    Math.floor(Date.now() / 3_600_000)
+  );
 
   const fetchedBySource: Array<{ source: FeedSource; deals: DealMessageData[] }> =
     [];
@@ -103,6 +123,7 @@ export async function runDealsCheck(
           useConditionalHttp: true,
           knownCache: dealsCache,
           dedupDays,
+          isWanted,
         }),
       }))
     );
@@ -125,8 +146,14 @@ export async function runDealsCheck(
     });
     fetchedBySource.push({ source, deals });
     if (i < amazonSources.length - 1) {
-      await sleep(2500);
+      await sleep(AMAZON_PAUSE_MS);
     }
+  }
+
+  // Leer los feeds de Amazon tarda más de un minuto y el Worker de Cloudflare puede haber
+  // enviado algo mientras tanto: recargamos el historial para no duplicar
+  if (amazonSources.length > 0) {
+    dealsCache = await loadDealsCache();
   }
 
   const sentBatch: DealSentInput[] = [];
@@ -144,25 +171,8 @@ export async function runDealsCheck(
           continue;
         }
 
-        const recipients: Array<{
-          user: UserDoc;
-          matchedAlert: KeywordAlert | null;
-        }> = [];
-        for (const user of activeUsers) {
-          const matchedAlert = findMatchingAlert(deal, user.alerts);
-          const matchesCat =
-            user.categories.includes(deal.category) &&
-            matchesUserFilters(deal, user);
-
-          if (matchedAlert || matchesCat) {
-            recipients.push({ user, matchedAlert });
-          }
-        }
-
-        const sendToChannel =
-          Boolean(publicChannelId) &&
-          deal.discountPercent !== null &&
-          deal.discountPercent >= channelMinDiscount;
+        const recipients = findRecipients(deal, activeUsers);
+        const sendToChannel = isForChannel(deal);
 
         if (recipients.length === 0 && !sendToChannel) {
           continue;

@@ -92,10 +92,22 @@ export interface FetchSourceOptions {
   knownCache?: DealCacheMap;
   /** Ventana de deduplicación en días (por defecto 7). */
   dedupDays?: number;
-  /** Límite máximo de items a inspeccionar por feed RSS (por defecto 15). */
+  /** Límite de items a inspeccionar por feed multitienda (por defecto 15). */
   maxItems?: number;
   /** Límite máximo de llamadas resolveFinalUrl() por feed para proteger cuota de subrequests. */
   maxRedirectResolves?: number;
+  /** Descarta ofertas que nadie va a recibir antes de gastar peticiones en resolver su enlace. */
+  isWanted?: (deal: DealMessageData) => boolean;
+}
+
+/** Intentos fallidos de encontrar la tienda de un artículo, para no insistir sin fin. */
+const failedResolves = new Map<string, number>();
+const MAX_RESOLVE_ATTEMPTS = 3;
+const MAX_FAILED_RESOLVES = 500;
+
+/** Obliga a descargar entero el feed la próxima vez, aunque no haya cambiado. */
+export function forgetFeedVersion(url: string): void {
+  conditionalHttpCache.delete(url);
 }
 
 function toArray<T>(value: T | T[] | undefined): T[] {
@@ -356,6 +368,7 @@ async function fetchRss(
     dedupDays = 7,
     maxItems = 15,
     maxRedirectResolves = 6,
+    isWanted,
   } = options;
 
   const xml = await fetchTextWithTimeout(source.url, 10000, useConditionalHttp);
@@ -369,7 +382,12 @@ async function fetchRss(
   const items = [
     ...toArray(parsed.rss?.channel?.item),
     ...toArray(parsed.feed?.entry),
-  ].slice(0, maxItems);
+  ].slice(
+    0,
+    // Los feeds de Amazon apenas cambian en una semana: si solo miramos los primeros, ya
+    // enviados, nunca llegamos al resto. No gastan peticiones extra, así que se leen enteros
+    source.type === 'amazon_rss' ? undefined : maxItems
+  );
 
   const deals: DealMessageData[] = [];
   const seenInBatch = new Set<string>();
@@ -502,6 +520,22 @@ async function fetchRss(
       continue;
     }
 
+    if (
+      isWanted &&
+      !isWanted({
+        id: '',
+        title: cleanTitleCandidate,
+        category: detectedCategory,
+        storeName: '',
+        url: itemLink,
+        ...priceInfo,
+        sourceName: source.name,
+        isPriceDropSource: false,
+      })
+    ) {
+      continue;
+    }
+
     // Si hay enlaces acortados de Amazon en multitienda, los resolvemos (con límite) para sacar el ASIN
     if (!asin && amazonCandidates.length > 0 && redirectResolvesUsed < maxRedirectResolves) {
       for (const candidate of amazonCandidates.slice(0, 2)) {
@@ -520,12 +554,25 @@ async function fetchRss(
 
     // Blogdechollos y Ofertitas no incluyen el enlace de tienda dentro del XML del RSS:
     // lo resolvemos con 1 sola petición ligera solo para chollos nuevos que pasan categoría y %
-    if (!asin && !directStore && itemLink && redirectResolvesUsed < maxRedirectResolves) {
+    if (
+      !asin &&
+      !directStore &&
+      itemLink &&
+      (failedResolves.get(itemLink) ?? 0) < MAX_RESOLVE_ATTEMPTS &&
+      redirectResolvesUsed < maxRedirectResolves
+    ) {
       redirectResolvesUsed++;
       const resolvedBlog = await resolveStoreFromBlogItem(itemLink);
       asin = resolvedBlog.asin;
       directStore = resolvedBlog.directStore;
+      if (!asin && !directStore) {
+        const attempts = (failedResolves.get(itemLink) ?? 0) + 1;
+        if (failedResolves.size >= MAX_FAILED_RESOLVES) failedResolves.clear();
+        failedResolves.set(itemLink, attempts);
+        if (attempts < MAX_RESOLVE_ATTEMPTS) forgetFeedVersion(source.url);
+      }
     }
+    if (redirectResolvesUsed >= maxRedirectResolves) forgetFeedVersion(source.url);
 
     if (!asin && !directStore) {
       // Sin enlace directo a tienda final -> descartamos para no mandar a noticias/blogs

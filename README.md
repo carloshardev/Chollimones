@@ -4,7 +4,7 @@ Bot de Telegram gratuito para recibir alertas de chollos de Amazon filtrados por
 
 ## Arquitectura (0 €/mes)
 - **Webhook del bot** (`/start`, `/categorias`, botones): Vercel Serverless Function (`api/webhook.ts`).
-- **Buscador de chollos**: GitHub Actions cada 15 min (`scripts/fetch-deals.ts`).
+- **Buscador de chollos**: Cloudflare Worker cada minuto (`workers/deals-cron`), con GitHub Actions de respaldo (`scripts/fetch-deals.ts`).
 - **Base de datos**: Firebase Firestore (plan gratuito Spark).
 
 ## Puesta en marcha rápida
@@ -40,10 +40,10 @@ En tu repositorio de GitHub → **Settings → Secrets and variables → Actions
 - `AMAZON_AFFILIATE_TAG`
 - `FIREBASE_SERVICE_ACCOUNT_JSON`
 
-El workflow `.github/workflows/fetch-deals.yml` correrá automáticamente cada 5 minutos (y puedes lanzarlo manualmente desde la pestaña **Actions**).
+El workflow `.github/workflows/fetch-deals.yml` está programado cada 5 minutos, pero GitHub puede retrasarlo varias horas (y puedes lanzarlo manualmente desde la pestaña **Actions**).
 
 ### 6. *(Opcional, 0 €)* Alertas cada 1 minuto con Cloudflare Workers (sin gastar Vercel)
-Para recibir chollos de fuentes rápidas (**Blogdechollos, Ofertitas, Compradicción, CheapShark y GamerPower**) cada **1 minuto exacto** sin consumir cuota de Vercel ni saturar Firestore (usa 1 sola lectura de `bot_state/deals_cache` por pasada):
+Para recibir chollos de fuentes rápidas (**Blogdechollos, Ofertitas, Compradicción, CheapShark y GamerPower**) cada **1 minuto** (salvo uno de cada 5, en el que revisa un feed de Amazon por turno) sin consumir cuota de Vercel ni saturar Firestore (usa 1 sola lectura de `bot_state/deals_cache` por pasada):
 
 1. Inicia sesión en Cloudflare y despliega el worker:
 ```bash
