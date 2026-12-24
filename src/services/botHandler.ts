@@ -3,12 +3,8 @@ import {
   FEED_SOURCES,
   isValidCategory,
 } from '../config/categories.js';
-import {
-  findMatchingAlert,
-  matchesUserFilters,
-  parseAlertInput,
-} from './dealFilter.js';
-import { fetchDealsFromSource } from './rssFetcher.js';
+import { parseAlertInput } from './dealFilter.js';
+import { collectDeals, pickSearchResults } from './dealSearch.js';
 import {
   BOT_USERNAME,
   LANDING_URL,
@@ -17,8 +13,10 @@ import {
   buildCategoryKeyboard,
   buildSettingsKeyboard,
   buildShareBotUrl,
+  deleteAlertCallbackData,
   editMessageReplyMarkup,
   editMessageText,
+  escapeHtml,
   formatAlertsText,
   formatDealMessage,
   formatSettingsText,
@@ -54,6 +52,22 @@ function buildWelcomeText(user: UserDoc): string {
   ].join('\n');
 }
 
+/**
+ * Actualiza la pantalla del usuario sin propagar errores de Telegram ("message is not
+ * modified", "query is too old"...). El cambio ya está guardado: si el webhook devolviera
+ * un error, Telegram reenviaría la pulsación y se desharía.
+ */
+async function updateScreen<A extends unknown[]>(
+  action: (...args: A) => Promise<void>,
+  ...args: A
+): Promise<void> {
+  try {
+    await action(...args);
+  } catch (error) {
+    console.warn('[Bot] No se pudo actualizar la pantalla:', (error as Error).message);
+  }
+}
+
 async function saveAlertAndReply(
   chatId: number,
   rawArgs: string
@@ -82,9 +96,13 @@ async function saveAlertAndReply(
   }
 
   const priceLabel = maxPrice !== null ? ` (≤ ${maxPrice} €)` : '';
+  const trailingNumber = maxPrice === null ? keyword.match(/^(.+\S)\s+(\d+)$/) : null;
+  const priceHint = trailingNumber
+    ? `\n💡 Si ${trailingNumber[2]} era el precio máximo, escribe <code>${escapeHtml(trailingNumber[1])} ${trailingNumber[2]}€</code>.`
+    : '';
   await sendMessage(
     chatId,
-    `✅ Alerta guardada: <b>${keyword}</b>${priceLabel}.\nTe avisaré en cuanto aparezca una oferta que coincida.\n\n${formatAlertsText(user)}`,
+    `✅ Alerta guardada: <b>${escapeHtml(keyword)}</b>${priceLabel}.\nTe avisaré en cuanto aparezca una oferta que coincida.${priceHint}\n\n${formatAlertsText(user)}`,
     buildAlertsKeyboard(user)
   );
 }
@@ -184,34 +202,22 @@ export async function handleTelegramUpdate(
                 user.categories.includes(s.category)
             );
 
-      const sentIds = new Set<string>();
-      let count = 0;
+      // Las categorías elegidas primero, por si se agota el tiempo de búsqueda
+      const inCategories = (s: (typeof FEED_SOURCES)[number]) =>
+        s.category !== 'auto' && user.categories.includes(s.category);
+      const orderedSources = [
+        ...matchingSources.filter(inCategories),
+        ...matchingSources.filter((s) => !inCategories(s)),
+      ];
+      const deals = await collectDeals(orderedSources, affiliateTag);
+      const results = pickSearchResults(deals, user);
 
-      for (const source of matchingSources) {
-        if (count >= 4) break;
-        const deals = await fetchDealsFromSource(source, affiliateTag, 20);
-        for (const deal of deals) {
-          if (count >= 4) break;
-          if (sentIds.has(deal.id)) continue;
-
-          const matchedAlert = findMatchingAlert(deal, user.alerts);
-          const matchesCat =
-            user.categories.includes(deal.category) &&
-            matchesUserFilters(deal, user);
-
-          if (!matchedAlert && !matchesCat) continue;
-
-          sentIds.add(deal.id);
-          const formatted = formatDealMessage(deal, matchedAlert);
-          await sendMessage(chatId, formatted.text, formatted.reply_markup);
-          count++;
-        }
-        if (count < 4 && source.type === 'amazon_rss') {
-          await new Promise((r) => setTimeout(r, 1200));
-        }
+      for (const { deal, matchedAlert } of results) {
+        const formatted = formatDealMessage(deal, matchedAlert);
+        await sendMessage(chatId, formatted.text, formatted.reply_markup);
       }
 
-      if (count === 0) {
+      if (results.length === 0) {
         await sendMessage(
           chatId,
           `😕 Ahora mismo no hay chollos que cumplan tu filtro (≥ ${user.minDiscount}%${maxPriceStr}). Puedes ajustarlo en /ajustes o esperar al aviso automático.`
@@ -265,7 +271,7 @@ export async function handleTelegramUpdate(
           '/start - Elegir categorías de chollos',
           '/categorias - Cambiar tus categorías',
           '/ajustes - Configurar % mínimo, histórico y precio máximo',
-          '/alerta <palabra> [precio] - Crear alerta por palabra clave',
+          '/alerta &lt;palabra&gt; [precio] - Crear alerta por palabra clave',
           '/alertas - Ver o borrar tus alertas',
           '/buscar - Ver chollos activos ahora con tus filtros',
           '/compartir - Invitar a amigos al bot',
@@ -286,12 +292,14 @@ export async function handleTelegramUpdate(
         const enabled = user.categories.includes(catId);
         const catLabel = CATEGORIES[catId].label;
 
-        await editMessageReplyMarkup(
+        await updateScreen(
+          editMessageReplyMarkup,
           chatId,
           messageId,
           buildCategoryKeyboard(user.categories, user.paused, user.alerts.length)
         );
-        await answerCallbackQuery(
+        await updateScreen(
+          answerCallbackQuery,
           callbackId,
           enabled ? `Activada: ${catLabel}` : `Desactivada: ${catLabel}`
         );
@@ -299,45 +307,50 @@ export async function handleTelegramUpdate(
     } else if (data === 'pause:on' || data === 'pause:off') {
       const paused = data === 'pause:on';
       const user = await setUserPaused(chatId, paused);
-      await editMessageReplyMarkup(
+      await updateScreen(
+        editMessageReplyMarkup,
         chatId,
         messageId,
         buildCategoryKeyboard(user.categories, user.paused, user.alerts.length)
       );
-      await answerCallbackQuery(
+      await updateScreen(
+        answerCallbackQuery,
         callbackId,
         paused ? 'Alertas pausadas' : 'Alertas activadas'
       );
     } else if (data === 'menu:settings') {
       const user = await ensureUser(chatId);
-      await editMessageText(
+      await updateScreen(
+        editMessageText,
         chatId,
         messageId,
         formatSettingsText(user),
         buildSettingsKeyboard(user)
       );
-      await answerCallbackQuery(callbackId);
+      await updateScreen(answerCallbackQuery, callbackId);
     } else if (data === 'menu:alerts') {
       const user = await ensureUser(chatId);
-      await editMessageText(
+      await updateScreen(
+        editMessageText,
         chatId,
         messageId,
         formatAlertsText(user),
         buildAlertsKeyboard(user)
       );
-      await answerCallbackQuery(callbackId);
+      await updateScreen(answerCallbackQuery, callbackId);
     } else if (data === 'menu:categories') {
       const user = await ensureUser(chatId);
-      await editMessageText(
+      await updateScreen(
+        editMessageText,
         chatId,
         messageId,
         buildWelcomeText(user),
         buildCategoryKeyboard(user.categories, user.paused, user.alerts.length)
       );
-      await answerCallbackQuery(callbackId);
+      await updateScreen(answerCallbackQuery, callbackId);
     } else if (data === 'alert:prompt') {
       await setUserAwaitingAlert(chatId, true);
-      await answerCallbackQuery(callbackId, 'Escribe la marca o palabra');
+      await updateScreen(answerCallbackQuery, callbackId, 'Escribe la marca o palabra');
       await sendMessage(
         chatId,
         [
@@ -345,7 +358,7 @@ export async function handleTelegramUpdate(
           '',
           'Ejemplos:',
           '• <code>airpods</code>',
-          '• <code>nike 60</code> <i>(solo si cuesta ≤ 60€)</i>',
+          '• <code>nike 60€</code> <i>(solo si cuesta ≤ 60€)</i>',
           '• <code>north face</code>',
         ].join('\n')
       );
@@ -358,18 +371,20 @@ export async function handleTelegramUpdate(
       let user: UserDoc;
       if (exists) {
         user = await removeUserAlert(chatId, brand);
-        await answerCallbackQuery(callbackId, `Quitada: ${brand}`);
+        await updateScreen(answerCallbackQuery, callbackId, `Quitada: ${brand}`);
       } else {
         const res = await addUserAlert(chatId, brand, null);
         user = res.user;
-        await answerCallbackQuery(
+        await updateScreen(
+          answerCallbackQuery,
           callbackId,
           res.limitReached
             ? `Máximo ${MAX_ALERTS_PER_USER} alertas`
             : `Añadida marca: ${brand}`
         );
       }
-      await editMessageText(
+      await updateScreen(
+        editMessageText,
         chatId,
         messageId,
         formatAlertsText(user),
@@ -379,26 +394,29 @@ export async function handleTelegramUpdate(
       const value = Number.parseInt(data.slice('set:discount:'.length), 10);
       if ((ALLOWED_DISCOUNTS as readonly number[]).includes(value)) {
         const user = await updateUserSettings(chatId, { minDiscount: value });
-        await editMessageText(
+        await updateScreen(
+          editMessageText,
           chatId,
           messageId,
           formatSettingsText(user),
           buildSettingsKeyboard(user)
         );
-        await answerCallbackQuery(callbackId, `Descuento mínimo: ≥ ${value}%`);
+        await updateScreen(answerCallbackQuery, callbackId, `Descuento mínimo: ≥ ${value}%`);
       }
     } else if (data === 'set:historic:toggle') {
       const current = await ensureUser(chatId);
       const user = await updateUserSettings(chatId, {
         onlyHistoric: !current.onlyHistoric,
       });
-      await editMessageText(
+      await updateScreen(
+        editMessageText,
         chatId,
         messageId,
         formatSettingsText(user),
         buildSettingsKeyboard(user)
       );
-      await answerCallbackQuery(
+      await updateScreen(
+        answerCallbackQuery,
         callbackId,
         user.onlyHistoric
           ? 'Modo solo histórico activado'
@@ -411,27 +429,33 @@ export async function handleTelegramUpdate(
         (ALLOWED_MAX_PRICES as readonly (number | null)[]).includes(nextPrice)
       ) {
         const user = await updateUserSettings(chatId, { maxPrice: nextPrice });
-        await editMessageText(
+        await updateScreen(
+          editMessageText,
           chatId,
           messageId,
           formatSettingsText(user),
           buildSettingsKeyboard(user)
         );
-        await answerCallbackQuery(
+        await updateScreen(
+          answerCallbackQuery,
           callbackId,
           nextPrice === null ? 'Precio: Sin límite' : `Precio máximo: ≤ ${nextPrice}€`
         );
       }
     } else if (data.startsWith('delalert:')) {
-      const keyword = data.slice('delalert:'.length);
+      const current = await ensureUser(chatId);
+      const keyword =
+        current.alerts.find((a) => deleteAlertCallbackData(a.keyword) === data)
+          ?.keyword ?? data.slice('delalert:'.length);
       const user = await removeUserAlert(chatId, keyword);
-      await editMessageText(
+      await updateScreen(
+        editMessageText,
         chatId,
         messageId,
         formatAlertsText(user),
         buildAlertsKeyboard(user)
       );
-      await answerCallbackQuery(callbackId, `Alerta borrada: ${keyword}`);
+      await updateScreen(answerCallbackQuery, callbackId, `Alerta borrada: ${keyword}`);
     }
   }
 }

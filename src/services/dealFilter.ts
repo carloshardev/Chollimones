@@ -78,22 +78,50 @@ export function matchesUserFilters(
   return true;
 }
 
+function tokenize(text: string): string[] {
+  return normalizeSearchText(text).split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** Compara palabras completas admitiendo el plural español (-s / -es) en ambos sentidos. */
+function sameWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  if (short.length < 4 || !/^[a-z]+$/.test(short)) return false;
+  return long === `${short}s` || long === `${short}es`;
+}
+
+/**
+ * Exige todas las palabras de la alerta, en cualquier orden y como palabras completas
+ * ("apple" no coincide con "pineapple"). Un número debe ir justo detrás de la palabra
+ * que lo precede en la alerta, para que "iPhone 16" no coincida con "iPhone 13 ... 16 GB".
+ */
+export function matchesKeyword(title: string, keyword: string): boolean {
+  const titleWords = tokenize(title);
+  const keywordWords = tokenize(keyword);
+  if (keywordWords.length === 0) return false;
+
+  return keywordWords.every((word, i) => {
+    const previous = i > 0 && /^\d+$/.test(word) ? keywordWords[i - 1] : null;
+    return titleWords.some(
+      (titleWord, j) =>
+        sameWord(titleWord, word) &&
+        (previous === null || (j > 0 && sameWord(titleWords[j - 1], previous)))
+    );
+  });
+}
+
 /**
  * Comprueba si un chollo coincide con alguna palabra clave guardada por el usuario.
- * Ignora mayúsculas y acentos, y respeta el precio máximo de la alerta si se especificó.
+ * Ignora mayúsculas, acentos y orden de las palabras, y respeta el precio máximo de la alerta si se especificó.
  */
 export function findMatchingAlert(
   deal: DealMessageData,
   alerts: KeywordAlert[]
 ): KeywordAlert | null {
   if (alerts.length === 0) return null;
-  const normalizedTitle = normalizeSearchText(deal.title);
 
   for (const alert of alerts) {
-    const normalizedKeyword = normalizeSearchText(alert.keyword);
-    if (!normalizedKeyword) continue;
-
-    if (!normalizedTitle.includes(normalizedKeyword)) {
+    if (!matchesKeyword(deal.title, alert.keyword)) {
       continue;
     }
 

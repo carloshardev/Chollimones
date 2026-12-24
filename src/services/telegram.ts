@@ -212,7 +212,7 @@ export function formatAlertsText(user: UserDoc): string {
   if (user.alerts.length === 0) {
     return [
       header,
-      'Activa marcas rápidas abajo o pulsa <b>➕ Escribir otra marca/palabra</b> para seguir cualquier producto (ej: <code>airpods</code>, <code>nike 60</code>, <code>ps5</code>).',
+      'Activa marcas rápidas abajo o pulsa <b>➕ Escribir otra marca/palabra</b> para seguir cualquier producto (ej: <code>airpods</code>, <code>nike 60€</code>, <code>ps5</code>).',
       '',
       '<i>Te avisaremos en cuanto aparezca una oferta que coincida, aunque no tengas esa categoría activada.</i>',
     ].join('\n');
@@ -232,6 +232,19 @@ export function formatAlertsText(user: UserDoc): string {
     '',
     'Pulsa una alerta con ❌ para borrarla, activa una marca rápida o pulsa <b>➕ Escribir otra marca/palabra</b>.',
   ].join('\n');
+}
+
+/**
+ * Datos del botón de borrar alerta, recortados a los 64 bytes que admite Telegram.
+ */
+export function deleteAlertCallbackData(keyword: string): string {
+  const encoder = new TextEncoder();
+  let data = 'delalert:';
+  for (const char of keyword) {
+    if (encoder.encode(data + char).length > 64) break;
+    data += char;
+  }
+  return data;
 }
 
 export function buildAlertsKeyboard(user: UserDoc): InlineKeyboardMarkup {
@@ -270,7 +283,7 @@ export function buildAlertsKeyboard(user: UserDoc): InlineKeyboardMarkup {
     rows.push([
       {
         text: `❌ ${a.keyword}${priceStr}`,
-        callback_data: `delalert:${a.keyword.slice(0, 48)}`,
+        callback_data: deleteAlertCallbackData(a.keyword),
       },
     ]);
   }
