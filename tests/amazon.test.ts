@@ -8,6 +8,7 @@ import {
 import { classifySpanishDealCategory } from '../src/services/categoryClassifier.js';
 import {
   findMatchingAlert,
+  matchesKeyword,
   matchesUserFilters,
   parseAlertInput,
 } from '../src/services/dealFilter.js';
@@ -324,5 +325,27 @@ describe('user deal filters', () => {
       keyword: 'monitor',
       maxPrice: 200,
     });
+  });
+
+  it('busca las palabras de la alerta completas y en cualquier orden', () => {
+    expect(matchesKeyword('Zapatillas running Nike Pegasus', 'zapatillas nike')).toBe(true);
+    expect(matchesKeyword('Zumo Pineapple tropical', 'apple')).toBe(false);
+    expect(matchesKeyword('Auriculares Sony WH-1000XM5', 'auricular sony')).toBe(true);
+    expect(matchesKeyword('EA Sports FC 27 PS5', 'fc 27')).toBe(true);
+    expect(matchesKeyword('Apple iPhone 16 128 GB', 'iphone 16')).toBe(true);
+    expect(matchesKeyword('Funda iPhone 13 con 16 colores', 'iphone 16')).toBe(false);
+  });
+
+  it('no confunde lo que baja un producto con su precio', () => {
+    expect(
+      parsePriceInfo(
+        'Vichy Minéral 89 de 50 ml a 12,10€ en Amazon, 10,83€ por debajo de los 22,93€ anteriores'
+      )
+    ).toEqual({ currentPrice: 12.1, oldPrice: 22.93, discountPercent: 47 });
+    expect(
+      parsePriceInfo(
+        'La masilla Sader blanca, 1,5 kg, por 5,58€ en Amazon, 3,79€ más barata que antes'
+      ).currentPrice
+    ).toBe(5.58);
   });
 });

@@ -98,7 +98,8 @@ const SHIPPING_BEFORE_RE =
   /(?:env[ií]o|gastos\s+de\s+env[ií]o|portes|suscripci[oó]n|cuota|desde\s+solo)\s*(?:de|por|:)?\s*$/i;
 const MONTHLY_AFTER_RE = /^\s*(?:\/\s*mes|al\s+mes|mensual(?:es)?|€\/mes)\b/i;
 
-const SAVINGS_AFTER_RE = /^\s*(?:de\s+ahorro|menos\b)/i;
+const SAVINGS_AFTER_RE =
+  /^\s*(?:de\s+ahorro|menos\b|m[aá]s\s+barat[oa]s?\b|por\s+debajo\s+de\s+los\s+\d)/i;
 const SAVINGS_BEFORE_RE = /(?:ahorr[ao]s?|ahorro\s+de|descuento\s+de)\s*$/i;
 const EXPLICIT_SAVINGS_RE =
   /(?:con\s+)?€?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|euros?\b|eur\b)\s+de\s+ahorro|(?:ahorr[ao]s?|ahorro\s+de)\s+€?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|euros?\b|eur\b)/i;
