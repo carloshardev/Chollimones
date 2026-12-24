@@ -102,7 +102,7 @@ const SAVINGS_AFTER_RE =
   /^\s*(?:de\s+ahorro|menos\b|m[aá]s\s+barat[oa]s?\b|por\s+debajo\s+de\s+los\s+\d)/i;
 const SAVINGS_BEFORE_RE = /(?:ahorr[ao]s?|ahorro\s+de|descuento\s+de)\s*$/i;
 const EXPLICIT_SAVINGS_RE =
-  /(?:con\s+)?€?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|euros?\b|eur\b)\s+de\s+ahorro|(?:ahorr[ao]s?|ahorro\s+de)\s+€?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|euros?\b|eur\b)/i;
+  /(?:con\s+)?€?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|euros?\b|eur\b)\s+(?:de\s+ahorro|menos\b|m[aá]s\s+barat[oa]s?\b)|(?:ahorr[ao]s?|ahorro\s+de)\s+€?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|euros?\b|eur\b)/i;
 
 const EXPLICIT_OLD_PRICE_RE =
   /(?:antes|pvp|precio\s+(?:oficial|habitual|recomendado|anterior)|en\s+lugar\s+de|frente\s+a(?:\s+los)?|bajando\s+de|desde\s+los)\s*(?:de\s*)?€?\s*(\d{1,5}(?:[.,]\d{1,3})?)\s*(?:€|euros?\b|eur\b)?/i;

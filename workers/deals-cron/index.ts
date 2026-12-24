@@ -1,13 +1,16 @@
-import { FEED_SOURCES } from '../../src/config/categories.js';
-import type { KeywordAlert, UserDoc } from '../../src/config/userTypes.js';
-import { findMatchingAlert, matchesUserFilters } from '../../src/services/dealFilter.js';
+import { FEED_SOURCES, type FeedSource } from '../../src/config/categories.js';
+import { findRecipients } from '../../src/services/dealFilter.js';
 import {
   getAllDedupIds,
   shouldSendDealWithAllKeys,
   toDealCacheKey,
 } from '../../src/services/dealsCache.js';
-import { fetchDealsFromSource } from '../../src/services/rssFetcher.js';
-import { formatDealMessage, sendMessage } from '../../src/services/telegram.js';
+import { fetchDealsFromSource, forgetFeedVersion } from '../../src/services/rssFetcher.js';
+import {
+  formatDealMessage,
+  sendMessage,
+  type DealMessageData,
+} from '../../src/services/telegram.js';
 import { FirestoreRestClient } from './firestoreRest.js';
 
 export interface WorkerEnv {
@@ -21,9 +24,25 @@ export interface WorkerEnv {
 }
 
 const FAST_SOURCES = FEED_SOURCES.filter((s) => s.type !== 'amazon_rss');
+const AMAZON_SOURCES = FEED_SOURCES.filter((s) => s.type === 'amazon_rss');
 const MAX_DEALS_PER_RUN = 5;
+/** Cloudflare admite 50 peticiones por ejecución en el plan gratuito. */
+const MAX_MESSAGES_PER_RUN = 20;
+/** Cada 5 minutos se revisa un feed de Amazon; los 9 completan la vuelta en 45 minutos. */
+const AMAZON_EVERY_MINUTES = 5;
 
-async function runFastDealsCheck(env: WorkerEnv): Promise<{
+/**
+ * Fuentes que tocan en un minuto dado: un único feed de Amazon cada 5 minutos (espaciados
+ * para no provocar HTTP 429) y las fuentes rápidas el resto.
+ */
+export function sourcesForMinute(timeMs: number): FeedSource[] {
+  const minute = Math.floor(timeMs / 60_000);
+  if (minute % AMAZON_EVERY_MINUTES !== 0) return FAST_SOURCES;
+  const turn = Math.floor(minute / AMAZON_EVERY_MINUTES);
+  return [AMAZON_SOURCES[turn % AMAZON_SOURCES.length]];
+}
+
+async function runDealsCheck(env: WorkerEnv, sources: FeedSource[]): Promise<{
   checkedSources: number;
   sentDeals: number;
 }> {
@@ -45,9 +64,16 @@ async function runFastDealsCheck(env: WorkerEnv): Promise<{
     return { checkedSources: 0, sentDeals: 0 };
   }
 
-  // Consultamos todas las fuentes rápidas en paralelo saltando artículos ya vistos antes de resolver redirecciones
+  const isForChannel = (deal: DealMessageData): boolean =>
+    Boolean(publicChannelId) &&
+    deal.discountPercent !== null &&
+    deal.discountPercent >= channelMinDiscount;
+  const isWanted = (deal: DealMessageData): boolean =>
+    isForChannel(deal) || findRecipients(deal, activeUsers).length > 0;
+
+  // Consultamos las fuentes en paralelo saltando artículos ya vistos antes de resolver redirecciones
   const results = await Promise.allSettled(
-    FAST_SOURCES.map(async (source) => ({
+    sources.map(async (source) => ({
       source,
       deals: await fetchDealsFromSource(source, affiliateTag, 20, {
         bypassMemoryCache: true,
@@ -55,55 +81,46 @@ async function runFastDealsCheck(env: WorkerEnv): Promise<{
         knownCache: dealsCache,
         dedupDays,
         maxItems: 8,
-        maxRedirectResolves: 4,
+        maxRedirectResolves: 6,
+        isWanted,
       }),
     }))
   );
 
   const sentCacheEntries: Array<{ id: string; price: number | null }> = [];
   let sentDealsCount = 0;
+  let sentMessages = 0;
   const nowMs = Date.now();
 
   try {
     for (const result of results) {
       if (result.status !== 'fulfilled') continue;
-      if (sentDealsCount >= MAX_DEALS_PER_RUN) break;
-
-      const { deals } = result.value;
+      const { source, deals } = result.value;
       let sentForSource = 0;
 
       for (const deal of deals) {
-        if (sentForSource >= maxPerSourcePerRun) break;
-        if (sentDealsCount >= MAX_DEALS_PER_RUN) break;
-
         if (!shouldSendDealWithAllKeys(dealsCache, deal, dedupDays, nowMs)) {
           continue;
         }
 
-        const recipients: Array<{
-          user: UserDoc;
-          matchedAlert: KeywordAlert | null;
-        }> = [];
-
-        for (const user of activeUsers) {
-          const matchedAlert = findMatchingAlert(deal, user.alerts);
-          const matchesCat =
-            user.categories.includes(deal.category) &&
-            matchesUserFilters(deal, user);
-
-          if (matchedAlert || matchesCat) {
-            recipients.push({ user, matchedAlert });
-          }
-        }
-
-        const sendToChannel =
-          Boolean(publicChannelId) &&
-          deal.discountPercent !== null &&
-          deal.discountPercent >= channelMinDiscount;
+        const recipients = findRecipients(deal, activeUsers);
+        const sendToChannel = isForChannel(deal);
 
         if (recipients.length === 0 && !sendToChannel) {
           continue;
         }
+
+        // Al llegar al tope, el resto queda para el minuto siguiente: olvidamos la versión del
+        // feed porque, si no ha cambiado, la fuente respondería 304 y esos chollos se perderían
+        if (
+          sentForSource >= maxPerSourcePerRun ||
+          sentDealsCount >= MAX_DEALS_PER_RUN ||
+          sentMessages >= MAX_MESSAGES_PER_RUN
+        ) {
+          forgetFeedVersion(source.url);
+          break;
+        }
+        sentMessages += recipients.length + (sendToChannel ? 1 : 0);
 
         if (sendToChannel && publicChannelId) {
           const payload = formatDealMessage(deal);
@@ -160,20 +177,20 @@ async function runFastDealsCheck(env: WorkerEnv): Promise<{
   }
 
   console.log(
-    `[CF Worker] Revisadas ${FAST_SOURCES.length} fuentes rápidas. Chollos enviados: ${sentDealsCount}`
+    `[CF Worker] Revisadas ${sources.length} fuentes (${sources.map((s) => s.name).join(', ')}). Chollos enviados: ${sentDealsCount}`
   );
 
-  return { checkedSources: FAST_SOURCES.length, sentDeals: sentDealsCount };
+  return { checkedSources: sources.length, sentDeals: sentDealsCount };
 }
 
 export default {
   async scheduled(
-    _controller: unknown,
+    controller: { scheduledTime: number },
     env: WorkerEnv,
     ctx: { waitUntil(promise: Promise<unknown>): void }
   ): Promise<void> {
     ctx.waitUntil(
-      runFastDealsCheck(env).catch((error) => {
+      runDealsCheck(env, sourcesForMinute(controller.scheduledTime)).catch((error) => {
         console.error('[CF Worker] Error fatal en cron:', error);
       })
     );
@@ -190,7 +207,7 @@ export default {
           return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
         }
       }
-      const stats = await runFastDealsCheck(env);
+      const stats = await runDealsCheck(env, FAST_SOURCES);
       return Response.json({ ok: true, ...stats });
     }
 

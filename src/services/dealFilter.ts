@@ -1,5 +1,5 @@
 import type { DealMessageData } from './telegram.js';
-import type { KeywordAlert, UserDoc } from './users.js';
+import type { KeywordAlert, UserDoc } from '../config/userTypes.js';
 
 export function normalizeSearchText(text: string): string {
   return text
@@ -135,4 +135,24 @@ export function findMatchingAlert(
   }
 
   return null;
+}
+
+export interface DealRecipient {
+  user: UserDoc;
+  matchedAlert: KeywordAlert | null;
+}
+
+/** Usuarios a los que les interesa el chollo, por alerta o por categoría y filtros. */
+export function findRecipients(
+  deal: DealMessageData,
+  users: UserDoc[]
+): DealRecipient[] {
+  const recipients: DealRecipient[] = [];
+  for (const user of users) {
+    const matchedAlert = findMatchingAlert(deal, user.alerts);
+    const matchesCategory =
+      user.categories.includes(deal.category) && matchesUserFilters(deal, user);
+    if (matchedAlert || matchesCategory) recipients.push({ user, matchedAlert });
+  }
+  return recipients;
 }

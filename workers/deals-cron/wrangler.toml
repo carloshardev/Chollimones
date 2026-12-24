@@ -4,7 +4,8 @@ compatibility_date = "2025-05-01"
 workers_dev = false
 
 [triggers]
-# Revisa fuentes rápidas (Blogdechollos, Ofertitas, Compradicción, CheapShark, GamerPower) cada 1 minuto exacto
+# Cada minuto: fuentes rápidas (Blogdechollos, Ofertitas, Compradicción, CheapShark, GamerPower).
+# Cada 5 minutos, en su lugar, un feed de Amazon (CamelCamelCamel) por turno.
 crons = ["* * * * *"]
 
 [vars]
